@@ -1,0 +1,7 @@
+# Optional local PH5 inference dependencies; install separately from core backend.
+onnxruntime>=1.18
+transformers>=4.40
+huggingface-hub>=0.23
+pillow>=10
+torch>=2.2
+torchvision>=0.17
