@@ -183,7 +183,7 @@ export function useWebSocket(options: UseWebSocketOptions = {}): UseWebSocketRet
       }
     });
 
-    socket.on('disconnect', (reason) => {
+    socket.on('disconnect', (reason: string) => {
       setIsConnected(false);
       setTransport(null);
       onDisconnectRef.current?.();
@@ -193,7 +193,7 @@ export function useWebSocket(options: UseWebSocketOptions = {}): UseWebSocketRet
       }
     });
 
-    socket.on('connect_error', (error) => {
+    socket.on('connect_error', (error: Error) => {
       const errorMessage = error?.message || 'Failed to connect to monitoring stream';
       setConnectionError(errorMessage);
       onErrorRef.current?.(new Error(errorMessage));

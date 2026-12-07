@@ -37,7 +37,7 @@ export async function runSubmissionAnalysis(
       let kindLabel = 'File';
 
       if (art.kind === 'url' || art.kind === 'domain') {
-        resList = [runUrlReputation(payload)];
+        resList = [await runUrlReputation(payload)];
         kindLabel = 'URL';
       } else if (art.kind === 'hash') {
         resList = [await runHashLookup(payload)];
@@ -54,7 +54,7 @@ export async function runSubmissionAnalysis(
         ];
         const urls = Array.isArray(extraMeta.urls) ? (extraMeta.urls as string[]) : [];
         for (const u of urls.slice(0, 2)) {
-          resList.push(runUrlReputation({ value: u }));
+          resList.push(await runUrlReputation({ value: u }));
         }
         kindLabel = 'Email';
       } else {
@@ -62,7 +62,12 @@ export async function runSubmissionAnalysis(
           runStaticFileInspector(payload),
           runYaraRules(payload),
           runTextPatternCheck(payload),
-          await runHashLookup({ value: String(extraMeta.sha256 || '') }),
+          await runHashLookup({
+            value: String(extraMeta.sha256 || ''),
+            md5: extraMeta.md5,
+            sha1: extraMeta.sha1,
+            sha256: extraMeta.sha256,
+          }),
         ];
         kindLabel = 'File';
       }

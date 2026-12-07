@@ -6,6 +6,7 @@ import {
   runAIMailAnalyzer,
   runTextPatternCheck,
   runUrlReputation,
+  runYaraRules,
 } from '../services/analyzers.ts';
 import { parseIndicators } from '../services/iocParser.ts';
 import { broadcastEvent } from '../services/monitoring.ts';
@@ -14,7 +15,7 @@ export const detectionRouter = Router();
 
 const VALID_MODES = new Set(['text', 'sms', 'emails', 'urls', 'script', 'chat']);
 
-detectionRouter.post('/api/detection/analyze', getCurrentUser, (req, res) => {
+detectionRouter.post('/api/detection/analyze', getCurrentUser, async (req, res) => {
   const mode = String(req.body?.mode || '');
   const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
 
@@ -41,9 +42,13 @@ detectionRouter.post('/api/detection/analyze', getCurrentUser, (req, res) => {
       return;
     }
     firstUrl = urls[0]?.refanged || '';
-    reports = urls.map((item) => runUrlReputation({ value: item.refanged }));
+    reports = await Promise.all(urls.map((item) => runUrlReputation({ value: item.refanged })));
   } else {
-    reports = [runAIMailAnalyzer({ body: text }), runTextPatternCheck({ body: text })];
+    reports = [
+      runAIMailAnalyzer({ body: text, value: text }),
+      runTextPatternCheck({ body: text, value: text }),
+      runYaraRules({ body: text, value: text }),
+    ];
   }
 
   const { verdict, score, confidence } = computeFinalVerdict(reports);

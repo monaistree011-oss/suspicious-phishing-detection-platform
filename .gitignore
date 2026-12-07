@@ -13,8 +13,12 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+# Build output & AI Studio internal/uploaded directories
 node_modules/
 dist/
+frontend/dist/
+.aistudio/
+public/assets/aistudio/
 /backend/models/ph5/
 /tools/python311/
 

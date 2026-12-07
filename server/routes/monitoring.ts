@@ -16,10 +16,10 @@ monitoringRouter.get(['/api/v1/monitoring/events', '/api/monitoring/events'], (_
   });
 });
 
-monitoringRouter.post(['/api/v1/monitoring/probe', '/api/monitoring/probe'], (_req, res) => {
+monitoringRouter.post(['/api/v1/monitoring/probe', '/api/monitoring/probe'], async (_req, res) => {
   const started = performance.now();
   const probeUrl = 'https://github.com/login';
-  const urlReport = runUrlReputation({ value: probeUrl });
+  const urlReport = await runUrlReputation({ value: probeUrl });
   const summary = computeFinalVerdict([urlReport]);
   const processingTimeMs = Math.max(1, Math.round(performance.now() - started));
   const isThreat = summary.verdict === 'DANGEROUS' || summary.verdict === 'SUSPICIOUS';

@@ -1,4 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { settings } from '../config.ts';
+import { scanBufferWithYara } from './yaraEngine.ts';
 
 export interface AnalyzerResult {
   analyzer_name: string;
@@ -13,10 +16,59 @@ export interface AnalyzerResult {
   evidence: Record<string, unknown>;
 }
 
-const EICAR_HASH_BLOCKLIST = new Set([
-  '44d88612fea8a8f36de82e1278abb02f',
-  '275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f',
-]);
+interface HashBlocklistEntry {
+  kind: 'eicar' | 'blocklist';
+  note: string;
+}
+
+const DEFAULT_HASH_BLOCKLIST: Record<string, HashBlocklistEntry> = {
+  '44d88612fea8a8f36de82e1278abb02f': {
+    kind: 'eicar',
+    note: 'Matches the harmless EICAR antivirus test file (MD5); this is not malware.',
+  },
+  '3395856ce81f2b7382dee72602f798b642f14140': {
+    kind: 'eicar',
+    note: 'Matches the harmless EICAR antivirus test file (SHA-1); this is not malware.',
+  },
+  '275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f': {
+    kind: 'eicar',
+    note: 'Matches the harmless EICAR antivirus test file (SHA-256); this is not malware.',
+  },
+};
+
+const BLOCKLIST_PATH = path.resolve(process.cwd(), 'server', 'data', 'hash_blocklist.txt');
+let cachedBlocklistMtime = -1;
+let cachedBlocklist = new Map<string, HashBlocklistEntry>(Object.entries(DEFAULT_HASH_BLOCKLIST));
+
+function getHashBlocklist(): Map<string, HashBlocklistEntry> {
+  try {
+    const stat = fs.statSync(BLOCKLIST_PATH);
+    if (stat.mtimeMs === cachedBlocklistMtime) {
+      return cachedBlocklist;
+    }
+    const next = new Map<string, HashBlocklistEntry>(Object.entries(DEFAULT_HASH_BLOCKLIST));
+    const lines = fs.readFileSync(BLOCKLIST_PATH, 'utf-8').split(/\r?\n/);
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const parts = line.split('|').map((p) => p.trim());
+      const hash = (parts[0] || '').toLowerCase();
+      if (!/^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64})$/.test(hash)) continue;
+      const kind = parts[1]?.toLowerCase() === 'eicar' ? 'eicar' : 'blocklist';
+      const note =
+        parts[2] ||
+        (kind === 'eicar'
+          ? 'Matches the harmless EICAR antivirus test file; this is not malware.'
+          : 'Matched known threat hash in local blocklist.');
+      next.set(hash, { kind, note });
+    }
+    cachedBlocklist = next;
+    cachedBlocklistMtime = stat.mtimeMs;
+    return cachedBlocklist;
+  } catch {
+    return cachedBlocklist;
+  }
+}
 
 const EICAR_SIGNATURE = 'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
 const ENCODED_POWERSHELL_RE = /\bpowershell(?:\.exe)?\s+(?:-[a-z]+\s+){0,4}-(?:enc|encodedcommand)\s+[a-z0-9+/=]{20,}/i;
@@ -36,9 +88,15 @@ function sequenceSimilarity(a: string, b: string): number {
   return (2 * dp[m][n]) / (m + n);
 }
 
+const HASH_HEX_RE = /^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 export async function runHashLookup(artifact: Record<string, unknown>): Promise<AnalyzerResult> {
-  const value = String(artifact.value ?? '').trim().toLowerCase();
-  if (!/^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64})$/.test(value)) {
+  const candidates = [artifact.value, artifact.sha256, artifact.sha1, artifact.md5]
+    .map((v) => String(v ?? '').trim().toLowerCase())
+    .filter((v) => HASH_HEX_RE.test(v));
+
+  const value = candidates[0] || '';
+  if (!value) {
     return {
       analyzer_name: 'HashLookup',
       analyzer_title: 'Hash check',
@@ -54,79 +112,123 @@ export async function runHashLookup(artifact: Record<string, unknown>): Promise<
   }
 
   const algorithm = value.length === 32 ? 'MD5' : value.length === 40 ? 'SHA1' : 'SHA256';
-  if (EICAR_HASH_BLOCKLIST.has(value)) {
-    return {
-      analyzer_name: 'HashLookup',
-      analyzer_title: 'Hash check',
-      tier: 1,
-      verdict: 'malicious',
-      risk_label: 'High risk',
-      counted: true,
-      status: 'SUCCESS',
-      confidence: 98,
-      note: 'Matches the harmless EICAR antivirus test file; this is not malware.',
-      evidence: { algorithm, source: 'local EICAR test list' },
-    };
+  const blocklist = getHashBlocklist();
+  for (const hashCandidate of candidates) {
+    const entry = blocklist.get(hashCandidate);
+    if (entry) {
+      const alg = hashCandidate.length === 32 ? 'MD5' : hashCandidate.length === 40 ? 'SHA1' : 'SHA256';
+      return {
+        analyzer_name: 'HashLookup',
+        analyzer_title: 'Hash check',
+        tier: 1,
+        verdict: 'malicious',
+        risk_label: 'High risk',
+        counted: true,
+        status: 'SUCCESS',
+        confidence: entry.kind === 'eicar' ? 98 : 95,
+        note: entry.note,
+        evidence: {
+          algorithm: alg,
+          hash: hashCandidate,
+          source: entry.kind === 'eicar' ? 'local EICAR test list' : 'local hash blocklist',
+          virustotal_status: 'local_match',
+        },
+      };
+    }
   }
 
   let vtNote = 'VirusTotal is not configured.';
   let vtStatus = 'not_configured';
+  const apiKey = settings.vtApiKey;
 
-  if (settings.vtApiKey) {
+  if (apiKey) {
     try {
       const resp = await fetch(`https://www.virustotal.com/api/v3/files/${value}`, {
-        headers: { 'x-apikey': settings.vtApiKey },
+        headers: { 'x-apikey': apiKey },
         signal: AbortSignal.timeout(5000),
       });
       if (resp.ok) {
         const json = (await resp.json()) as {
-          data?: { attributes?: { last_analysis_stats?: Record<string, unknown> } };
+          data?: {
+            attributes?: {
+              last_analysis_stats?: Record<string, unknown>;
+              meaningful_name?: string;
+              type_description?: string;
+              size?: number;
+            };
+          };
         };
-        const stats = json?.data?.attributes?.last_analysis_stats;
-        if (!stats || typeof stats.malicious !== 'number' || typeof stats.suspicious !== 'number') {
-          throw new Error('Invalid VirusTotal statistics');
+        const attrs = json?.data?.attributes;
+        const stats = attrs?.last_analysis_stats;
+        if (stats && typeof stats.malicious === 'number' && typeof stats.suspicious === 'number') {
+          const mal = stats.malicious;
+          const suspicious = stats.suspicious;
+          const harmless = typeof stats.harmless === 'number' ? stats.harmless : 0;
+          const undetected = typeof stats.undetected === 'number' ? stats.undetected : 0;
+          const totalEngines = mal + suspicious + harmless + undetected;
+          const vtUrl = `https://www.virustotal.com/gui/file/${value}`;
+
+          if (mal > 0 || suspicious > 0) {
+            const isMalicious = mal >= 3;
+            return {
+              analyzer_name: 'HashLookup',
+              analyzer_title: 'Hash check',
+              tier: 1,
+              verdict: isMalicious ? 'malicious' : 'suspicious',
+              risk_label: isMalicious ? 'High risk' : 'Needs attention',
+              counted: true,
+              status: 'SUCCESS',
+              confidence: isMalicious ? Math.min(98, 70 + mal * 2) : 60,
+              note: `VirusTotal reports ${mal} malicious and ${suspicious} suspicious engine results (${mal + suspicious}/${Math.max(1, totalEngines)} flagged); review the detections.`,
+              evidence: {
+                algorithm,
+                hash: value,
+                source: 'virustotal',
+                virustotal_status: 'checked',
+                detections: `${mal + suspicious}/${totalEngines}`,
+                malicious: mal,
+                suspicious,
+                harmless,
+                undetected,
+                meaningful_name: attrs?.meaningful_name,
+                type_description: attrs?.type_description,
+                vt_url: vtUrl,
+              },
+            };
+          }
+          if (harmless + undetected > 0) {
+            return {
+              analyzer_name: 'HashLookup',
+              analyzer_title: 'Hash check',
+              tier: 1,
+              verdict: 'clean',
+              risk_label: 'No detections',
+              counted: true,
+              status: 'SUCCESS',
+              confidence: 0,
+              note: `VirusTotal reported 0 detections across ${totalEngines} engines; this does not guarantee safety.`,
+              evidence: {
+                algorithm,
+                hash: value,
+                source: 'virustotal',
+                virustotal_status: 'checked',
+                detections: `0/${totalEngines}`,
+                malicious: 0,
+                suspicious: 0,
+                harmless,
+                undetected,
+                meaningful_name: attrs?.meaningful_name,
+                type_description: attrs?.type_description,
+                vt_url: vtUrl,
+              },
+            };
+          }
+          vtNote = 'VirusTotal analysis is pending or returned no completed engine results.';
+          vtStatus = 'pending';
+        } else {
+          vtNote = 'VirusTotal report has no completed engine statistics yet.';
+          vtStatus = 'pending';
         }
-        const mal = stats.malicious;
-        const suspicious = stats.suspicious;
-        if (mal > 0 || suspicious > 0) {
-          return {
-            analyzer_name: 'HashLookup',
-            analyzer_title: 'Hash check',
-            tier: 1,
-            verdict: 'suspicious',
-            risk_label: 'Needs attention',
-            counted: true,
-            status: 'SUCCESS',
-            confidence: 60,
-            note: `VirusTotal reports ${mal} malicious and ${suspicious} suspicious engine results; review the detections.`,
-            evidence: { source: 'virustotal', malicious: mal, suspicious },
-          };
-        }
-        const harmless = typeof stats.harmless === 'number' ? stats.harmless : 0;
-        const undetected = typeof stats.undetected === 'number' ? stats.undetected : 0;
-        if (harmless + undetected > 0) {
-          return {
-            analyzer_name: 'HashLookup',
-            analyzer_title: 'Hash check',
-            tier: 1,
-            verdict: 'clean',
-            risk_label: 'No detections',
-            counted: true,
-            status: 'SUCCESS',
-            confidence: 0,
-            note: 'VirusTotal reported no malicious or suspicious detections among completed engine results; this does not guarantee safety.',
-            evidence: {
-              source: 'virustotal',
-              virustotal_status: 'checked',
-              malicious: 0,
-              suspicious: 0,
-              harmless,
-              undetected,
-            },
-          };
-        }
-        vtNote = 'VirusTotal returned no usable completed engine results.';
-        vtStatus = 'checked';
       } else if (resp.status === 404) {
         vtNote = 'VirusTotal has no report for this hash.';
         vtStatus = 'not_found';
@@ -149,8 +251,13 @@ export async function runHashLookup(artifact: Record<string, unknown>): Promise<
     counted: true,
     status: vtStatus === 'error' ? 'ERROR' : 'SUCCESS',
     confidence: 0,
-    note: `No match in the local EICAR test list. ${vtNote}`,
-    evidence: { algorithm, virustotal_status: vtStatus },
+    note: `No match in the local blocklist. ${vtNote}`,
+    evidence: {
+      algorithm,
+      hash: value,
+      virustotal_status: vtStatus,
+      vt_url: `https://www.virustotal.com/gui/file/${value}`,
+    },
   };
 }
 
@@ -158,12 +265,51 @@ const BRANDS = ['meridian', 'microsoft', 'office365', 'okta', 'paypal', 'dhl', '
 const LURE_WORDS = ['payroll', 'sso', 'verify', 'login', 'signin', 'update', 'invoice', 'urgent', 'reset'];
 const SUSPICIOUS_TLDS = ['.tk', '.ml', '.ga', '.cf', '.gq', '.xyz', '.top', '.click', '.work'];
 
-export function runUrlReputation(artifact: Record<string, unknown>): AnalyzerResult {
-  const url = String(artifact.value ?? '');
-  let host = url.toLowerCase();
+async function queryVirusTotalStats(endpoint: string): Promise<{
+  status: 'checked' | 'not_found' | 'not_configured' | 'error';
+  malicious?: number;
+  suspicious?: number;
+  harmless?: number;
+  undetected?: number;
+  httpStatus?: number;
+}> {
+  const apiKey = settings.vtApiKey;
+  if (!apiKey) return { status: 'not_configured' };
   try {
-    const parsed = new URL(url.includes('://') ? url : `https://${url}`);
+    const resp = await fetch(endpoint, {
+      headers: { 'x-apikey': apiKey },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (resp.status === 404) return { status: 'not_found' };
+    if (!resp.ok) return { status: 'error', httpStatus: resp.status };
+    const json = (await resp.json()) as {
+      data?: { attributes?: { last_analysis_stats?: Record<string, unknown> } };
+    };
+    const stats = json?.data?.attributes?.last_analysis_stats;
+    if (!stats || typeof stats.malicious !== 'number' || typeof stats.suspicious !== 'number') {
+      return { status: 'error' };
+    }
+    return {
+      status: 'checked',
+      malicious: stats.malicious,
+      suspicious: stats.suspicious,
+      harmless: typeof stats.harmless === 'number' ? stats.harmless : 0,
+      undetected: typeof stats.undetected === 'number' ? stats.undetected : 0,
+    };
+  } catch {
+    return { status: 'error' };
+  }
+}
+
+export async function runUrlReputation(artifact: Record<string, unknown>): Promise<AnalyzerResult> {
+  const url = String(artifact.value ?? '').trim();
+  const hasScheme = /^https?:\/\//i.test(url);
+  let host = url.toLowerCase();
+  let normalizedUrl = hasScheme ? url : `https://${url}`;
+  try {
+    const parsed = new URL(normalizedUrl);
     host = (parsed.hostname || url).toLowerCase();
+    normalizedUrl = parsed.toString();
   } catch {
     // keep raw lowercased url
   }
@@ -189,6 +335,94 @@ export function runUrlReputation(artifact: Record<string, unknown>): AnalyzerRes
   const lureHits = LURE_WORDS.filter((w) => url.toLowerCase().includes(w));
   const hasBadTld = SUSPICIOUS_TLDS.some((tld) => host.endsWith(tld));
 
+  let vt = await queryVirusTotalStats(
+    hasScheme || url.includes('/')
+      ? `https://www.virustotal.com/api/v3/urls/${Buffer.from(normalizedUrl).toString('base64url')}`
+      : `https://www.virustotal.com/api/v3/domains/${encodeURIComponent(host)}`
+  );
+  if (vt.status === 'not_found' && (hasScheme || url.includes('/')) && host) {
+    const domainVt = await queryVirusTotalStats(
+      `https://www.virustotal.com/api/v3/domains/${encodeURIComponent(host)}`
+    );
+    if (domainVt.status === 'checked') vt = domainVt;
+  }
+
+  if (vt.status === 'checked') {
+    const mal = vt.malicious ?? 0;
+    const susp = vt.suspicious ?? 0;
+    const harmless = vt.harmless ?? 0;
+    const undetected = vt.undetected ?? 0;
+    if (mal > 0 || susp > 0) {
+      const isMalicious = mal >= 3;
+      return {
+        analyzer_name: 'UrlReputation',
+        analyzer_title: 'URL reputation',
+        tier: 1,
+        verdict: isMalicious ? 'malicious' : 'suspicious',
+        risk_label: isMalicious ? 'High risk' : 'Needs attention',
+        counted: true,
+        status: 'SUCCESS',
+        confidence: isMalicious ? Math.min(96, 72 + mal * 2) : 68,
+        note: `VirusTotal reports ${mal} malicious and ${susp} suspicious engine results for ${host}.`,
+        evidence: {
+          host,
+          source: 'virustotal',
+          virustotal_status: 'checked',
+          malicious: mal,
+          suspicious: susp,
+          harmless,
+          undetected,
+          lure_keywords: lureHits,
+        },
+      };
+    }
+    if ((bestSim >= 0.85 && lureHits.length >= 2) || host.includes('payroll-update') || bestSim >= 0.8 || hasBadTld || lureHits.length >= 2) {
+      return {
+        analyzer_name: 'UrlReputation',
+        analyzer_title: 'URL reputation',
+        tier: 1,
+        verdict: 'suspicious',
+        risk_label: 'Needs attention',
+        counted: true,
+        status: 'SUCCESS',
+        confidence: 78,
+        note: `Look-alike or credential-lure URL pattern (${lureHits.join(', ') || host}); VirusTotal currently reports 0 detections.`,
+        evidence: {
+          host,
+          source: 'virustotal+heuristics',
+          virustotal_status: 'checked',
+          malicious: 0,
+          suspicious: 0,
+          harmless,
+          undetected,
+          lure_keywords: lureHits,
+        },
+      };
+    }
+    if (harmless + undetected > 0) {
+      return {
+        analyzer_name: 'UrlReputation',
+        analyzer_title: 'URL reputation',
+        tier: 1,
+        verdict: 'clean',
+        risk_label: 'No detections',
+        counted: true,
+        status: 'SUCCESS',
+        confidence: 0,
+        note: 'VirusTotal reported no malicious or suspicious detections among completed engine results; this does not guarantee safety.',
+        evidence: {
+          host,
+          source: 'virustotal',
+          virustotal_status: 'checked',
+          malicious: 0,
+          suspicious: 0,
+          harmless,
+          undetected,
+        },
+      };
+    }
+  }
+
   if ((bestSim >= 0.85 && lureHits.length >= 2) || host.includes('payroll-update')) {
     return {
       analyzer_name: 'UrlReputation',
@@ -200,7 +434,7 @@ export function runUrlReputation(artifact: Record<string, unknown>): AnalyzerRes
       status: 'SUCCESS',
       confidence: 60,
       note: 'Possible look-alike and credential-lure pattern; registration was not checked',
-      evidence: { host, lookalike_of: bestBrand || 'meridian', lure_keywords: lureHits },
+      evidence: { host, lookalike_of: bestBrand || 'meridian', lure_keywords: lureHits, virustotal_status: vt.status },
     };
   }
 
@@ -215,7 +449,7 @@ export function runUrlReputation(artifact: Record<string, unknown>): AnalyzerRes
       status: 'SUCCESS',
       confidence: 82,
       note: `Look-alike or credential-lure URL pattern (${lureHits.join(', ') || host})`,
-      evidence: { host, lure_keywords: lureHits },
+      evidence: { host, lure_keywords: lureHits, virustotal_status: vt.status },
     };
   }
 
@@ -228,8 +462,13 @@ export function runUrlReputation(artifact: Record<string, unknown>): AnalyzerRes
     counted: true,
     status: 'SUCCESS',
     confidence: 30,
-    note: 'No heuristic alerts; external URL reputation was not checked',
-    evidence: { host },
+    note:
+      vt.status === 'not_found'
+        ? 'No heuristic alerts; VirusTotal has no report for this URL.'
+        : vt.status === 'error'
+          ? 'No heuristic alerts; VirusTotal lookup failed.'
+          : 'No heuristic alerts; external URL reputation was not checked',
+    evidence: { host, virustotal_status: vt.status },
   };
 }
 
@@ -277,7 +516,62 @@ export async function runIpReputation(artifact: Record<string, unknown>): Promis
         }
       }
     } catch {
-      // fall through to inconclusive
+      // fall through to VirusTotal / inconclusive
+    }
+  }
+
+  const vt = await queryVirusTotalStats(
+    `https://www.virustotal.com/api/v3/ip_addresses/${encodeURIComponent(ip)}`
+  );
+  if (vt.status === 'checked') {
+    const mal = vt.malicious ?? 0;
+    const susp = vt.suspicious ?? 0;
+    const harmless = vt.harmless ?? 0;
+    const undetected = vt.undetected ?? 0;
+    if (mal > 0 || susp > 0) {
+      const isMalicious = mal >= 3;
+      return {
+        analyzer_name: 'IpReputation',
+        analyzer_title: 'IP reputation',
+        tier: 2,
+        verdict: isMalicious ? 'malicious' : 'suspicious',
+        risk_label: isMalicious ? 'High risk' : 'Needs attention',
+        counted: true,
+        status: 'SUCCESS',
+        confidence: isMalicious ? Math.min(95, 70 + mal * 3) : 65,
+        note: `VirusTotal reports ${mal} malicious and ${susp} suspicious engine results for IP ${ip}.`,
+        evidence: {
+          ip,
+          source: 'virustotal',
+          virustotal_status: 'checked',
+          malicious: mal,
+          suspicious: susp,
+          harmless,
+          undetected,
+        },
+      };
+    }
+    if (harmless + undetected > 0) {
+      return {
+        analyzer_name: 'IpReputation',
+        analyzer_title: 'IP reputation',
+        tier: 2,
+        verdict: 'clean',
+        risk_label: 'No detections',
+        counted: true,
+        status: 'SUCCESS',
+        confidence: 0,
+        note: `VirusTotal reported no malicious or suspicious detections for IP ${ip}; this does not guarantee safety.`,
+        evidence: {
+          ip,
+          source: 'virustotal',
+          virustotal_status: 'checked',
+          malicious: 0,
+          suspicious: 0,
+          harmless,
+          undetected,
+        },
+      };
     }
   }
 
@@ -290,8 +584,77 @@ export async function runIpReputation(artifact: Record<string, unknown>): Promis
     counted: true,
     status: 'SUCCESS',
     confidence: 52,
-    note: 'Limited historical telemetry available for this IP',
-    evidence: { ip },
+    note:
+      vt.status === 'not_found'
+        ? 'VirusTotal has no report for this IP.'
+        : 'Limited historical telemetry available for this IP',
+    evidence: { ip, virustotal_status: vt.status },
+  };
+}
+
+export async function lookupVirusTotalIoc(
+  kind: string,
+  value: string
+): Promise<{
+  configured: boolean;
+  status: 'checked' | 'not_found' | 'not_configured' | 'unsupported' | 'error';
+  verdict?: string;
+  malicious?: number;
+  suspicious?: number;
+  harmless?: number;
+  undetected?: number;
+  note: string;
+}> {
+  if (!settings.vtApiKey) {
+    return {
+      configured: false,
+      status: 'not_configured',
+      note: 'VirusTotal is not configured.',
+    };
+  }
+  if (kind === 'hash_md5' || kind === 'hash_sha1' || kind === 'hash_sha256') {
+    const res = await runHashLookup({ value });
+    return {
+      configured: true,
+      status: (res.evidence.virustotal_status as 'checked' | 'not_found' | 'error') || 'checked',
+      verdict: res.verdict,
+      malicious: typeof res.evidence.malicious === 'number' ? res.evidence.malicious : undefined,
+      suspicious: typeof res.evidence.suspicious === 'number' ? res.evidence.suspicious : undefined,
+      harmless: typeof res.evidence.harmless === 'number' ? res.evidence.harmless : undefined,
+      undetected: typeof res.evidence.undetected === 'number' ? res.evidence.undetected : undefined,
+      note: res.note,
+    };
+  }
+  if (kind === 'url' || kind === 'domain') {
+    const res = await runUrlReputation({ value });
+    return {
+      configured: true,
+      status: (res.evidence.virustotal_status as 'checked' | 'not_found' | 'error') || 'checked',
+      verdict: res.verdict,
+      malicious: typeof res.evidence.malicious === 'number' ? res.evidence.malicious : undefined,
+      suspicious: typeof res.evidence.suspicious === 'number' ? res.evidence.suspicious : undefined,
+      harmless: typeof res.evidence.harmless === 'number' ? res.evidence.harmless : undefined,
+      undetected: typeof res.evidence.undetected === 'number' ? res.evidence.undetected : undefined,
+      note: res.note,
+    };
+  }
+  if (kind === 'ip') {
+    const res = await runIpReputation({ value });
+    return {
+      configured: true,
+      status: (res.evidence.virustotal_status as 'checked' | 'not_found' | 'error') || 'checked',
+      verdict: res.verdict,
+      malicious: typeof res.evidence.malicious === 'number' ? res.evidence.malicious : undefined,
+      suspicious: typeof res.evidence.suspicious === 'number' ? res.evidence.suspicious : undefined,
+      harmless: typeof res.evidence.harmless === 'number' ? res.evidence.harmless : undefined,
+      undetected: typeof res.evidence.undetected === 'number' ? res.evidence.undetected : undefined,
+      note: res.note,
+    };
+  }
+  return {
+    configured: true,
+    status: 'unsupported',
+    note: `VirusTotal lookup is not applicable to ${kind} indicators.`,
   };
 }
 
@@ -410,7 +773,11 @@ export function runYaraRules(artifact: Record<string, unknown>): AnalyzerResult 
   if (Buffer.isBuffer(artifact.file_bytes)) {
     content = artifact.file_bytes;
   } else {
-    content = Buffer.from([artifact.subject, artifact.body].map((v) => String(v ?? '')).join('\n'), 'utf-8');
+    const joined = [artifact.subject, artifact.body, artifact.value, artifact.raw_text]
+      .map((v) => String(v ?? '').trim())
+      .filter(Boolean)
+      .join('\n');
+    content = Buffer.from(joined, 'utf-8');
   }
 
   if (!content.length) {
@@ -428,19 +795,42 @@ export function runYaraRules(artifact: Record<string, unknown>): AnalyzerResult 
     };
   }
 
-  const text = content.toString('latin1');
-  if (text.includes(EICAR_SIGNATURE)) {
+  const scan = scanBufferWithYara(content);
+  if (scan.matches.length > 0) {
+    const sorted = [...scan.matches].sort((a, b) => {
+      const rank = { malicious: 2, suspicious: 1 };
+      const diff = (rank[b.verdict] || 0) - (rank[a.verdict] || 0);
+      return diff !== 0 ? diff : b.confidence - a.confidence;
+    });
+    const top = sorted[0];
+    const isMalicious = top.verdict === 'malicious';
+    const ruleNames = sorted.map((m) => m.rule);
+
     return {
       analyzer_name: 'YaraRules',
       analyzer_title: 'YARA rule scanner',
       tier: 2,
-      verdict: 'suspicious',
-      risk_label: 'Needs attention',
+      verdict: isMalicious ? 'malicious' : 'suspicious',
+      risk_label: isMalicious ? 'High risk' : 'Needs attention',
       counted: true,
       status: 'SUCCESS',
-      confidence: 70,
-      note: 'YARA matched the harmless EICAR antivirus test signature.',
-      evidence: { engine: 'yara', matched_rules: ['EICAR_Test_File'], bytes_checked: content.length },
+      confidence: top.confidence,
+      note:
+        sorted.length === 1
+          ? top.description
+          : `Matched ${sorted.length} YARA rules (${ruleNames.join(', ')}): ${top.description}`,
+      evidence: {
+        engine: 'yara',
+        rules_loaded: scan.rulesLoaded,
+        matched_rules: ruleNames,
+        matched_details: sorted.map((m) => ({
+          rule: m.rule,
+          severity: m.severity,
+          description: m.description,
+          matched_strings: m.matchedStrings,
+        })),
+        bytes_checked: content.length,
+      },
     };
   }
 
@@ -453,8 +843,13 @@ export function runYaraRules(artifact: Record<string, unknown>): AnalyzerResult 
     counted: true,
     status: 'SUCCESS',
     confidence: 0,
-    note: 'No YARA rules matched; this limited ruleset cannot establish that the file is safe.',
-    evidence: { engine: 'yara', matched_rules: [], bytes_checked: content.length },
+    note: `No YARA rules matched (${scan.rulesLoaded} rules checked); this ruleset cannot establish that the content is safe.`,
+    evidence: {
+      engine: 'yara',
+      rules_loaded: scan.rulesLoaded,
+      matched_rules: [],
+      bytes_checked: content.length,
+    },
   };
 }
 

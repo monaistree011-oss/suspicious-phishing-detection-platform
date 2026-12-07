@@ -19,6 +19,7 @@ export interface AppConfig {
   report_address: string;
   app_name: string;
   version: string;
+  virustotal_configured?: boolean;
 }
 
 export interface ParsedIndicator {
@@ -177,3 +178,20 @@ export interface CampaignsData {
     Dangerous: { count: number; pct: number };
   };
 }
+
+export type LiveEventType =
+  | 'threat_detected'
+  | 'url_analyzed'
+  | 'email_analyzed'
+  | 'blocked'
+  | 'alert'
+  | 'detection';
+
+export interface LiveEvent {
+  id: string;
+  type: LiveEventType;
+  message: string;
+  timestamp: Date | string;
+  data?: Record<string, unknown>;
+}
+

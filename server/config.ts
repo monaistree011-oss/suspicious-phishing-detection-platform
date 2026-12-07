@@ -27,7 +27,7 @@ export const settings = {
   appVersion: process.env.APP_VERSION || '2.4.0',
   secretKey: process.env.SECRET_KEY || 'dev-suspicious-secret-key-change-me',
   get vtApiKey(): string {
-    return getEnvValue('VT_API_KEY');
+    return getEnvValue('VT_API_KEY') || getEnvValue('VIRUSTOTAL_API_KEY');
   },
   get abuseIpdbApiKey(): string {
     return getEnvValue('ABUSEIPDB_API_KEY');

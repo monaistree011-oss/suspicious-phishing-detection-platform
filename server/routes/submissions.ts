@@ -196,6 +196,10 @@ submissionsRouter.post(
     let artKind: string;
     let channel: string;
 
+    extraMeta.md5 = crypto.createHash('md5').update(file.buffer).digest('hex');
+    extraMeta.sha1 = crypto.createHash('sha1').update(file.buffer).digest('hex');
+    extraMeta.sha256 = crypto.createHash('sha256').update(file.buffer).digest('hex');
+
     if (lower.endsWith('.eml')) {
       const parsedMail = parseEmlBytes(file.buffer, filename);
       subType = 'MAIL';
@@ -209,7 +213,6 @@ submissionsRouter.post(
       artKind = 'file';
       channel = 'Upload';
       extraMeta.body = file.buffer.subarray(0, 4096).toString('utf-8');
-      extraMeta.sha256 = crypto.createHash('sha256').update(file.buffer).digest('hex');
       extraMeta.file_bytes = file.buffer;
     }
 
