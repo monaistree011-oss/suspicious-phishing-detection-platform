@@ -338,7 +338,14 @@ export const LoginPage: React.FC = () => {
             Sign in
           </Button>
 
-          <Box sx={{ textAlign: 'center', mt: 2 }}>
+          <Typography sx={{
+            fontSize: '12px', color: TOKENS.textMuted,
+            textAlign: 'center', mt: 1.5,
+          }}>
+            Demo login: monaistre@meridian.example · password: suspicious
+          </Typography>
+
+          <Box sx={{ textAlign: 'center', mt: 1.5 }}>
             <Button
               variant="text" size="small" onClick={handleSSO}
               sx={{

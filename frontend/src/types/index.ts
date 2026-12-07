@@ -177,3 +177,19 @@ export interface CampaignsData {
     Dangerous: { count: number; pct: number };
   };
 }
+
+export type LiveEventType =
+  | 'detection'
+  | 'blocked'
+  | 'alert'
+  | 'threat_detected'
+  | 'url_analyzed'
+  | 'email_analyzed';
+
+export interface LiveEvent {
+  id: string;
+  type: LiveEventType;
+  message: string;
+  timestamp: Date | string;
+  data?: Record<string, unknown>;
+}

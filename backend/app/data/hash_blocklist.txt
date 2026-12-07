@@ -1,3 +1,0 @@
-# EICAR antivirus test file hashes; EICAR is harmless and is not malware.
-44d88612fea8a8f36de82e1278abb02f
-275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f

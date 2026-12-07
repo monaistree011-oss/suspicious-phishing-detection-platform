@@ -1,0 +1,5 @@
+{
+  "name": "Suspicious — Phishing Analysis Platform",
+  "description": "Phishing and threat analysis platform for triaging suspicious emails, URLs, files, IOCs, and threat campaigns.",
+  "requestFramePermissions": []
+}
