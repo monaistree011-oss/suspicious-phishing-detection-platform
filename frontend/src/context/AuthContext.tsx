@@ -15,7 +15,6 @@ import {
   apiUpdateMe,
   apiUploadArtifactSubmission,
   fetchConfig,
-  setStoredAuthToken,
 } from '../api/client';
 
 interface AuthContextValue {
@@ -80,7 +79,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const path = error.config?.url || '';
       if (error.response?.status === 401 && !path.startsWith('/auth/')) {
         setUser(null);
-        setStoredAuthToken(null);
         localStorage.removeItem(STORAGE_USER_KEY);
       }
       return Promise.reject(error);
@@ -146,7 +144,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = useCallback(() => {
     apiLogout().catch(() => {});
     setUser(null);
-    setStoredAuthToken(null);
     setSubmissions([]);
     setInvestigationCases([]);
     localStorage.removeItem(STORAGE_USER_KEY);

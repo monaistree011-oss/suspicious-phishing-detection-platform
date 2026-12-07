@@ -9,43 +9,10 @@ import {
   Verdict,
 } from '../types';
 
-const AUTH_TOKEN_KEY = 'suspicious_access_token';
-let memoryAuthToken: string | null = null;
-
-export function getStoredAuthToken(): string | null {
-  if (memoryAuthToken) return memoryAuthToken;
-  try {
-    return localStorage.getItem(AUTH_TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function setStoredAuthToken(token: string | null): void {
-  memoryAuthToken = token;
-  try {
-    if (token) {
-      localStorage.setItem(AUTH_TOKEN_KEY, token);
-    } else {
-      localStorage.removeItem(AUTH_TOKEN_KEY);
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
-
 export const api = axios.create({
   baseURL: '/api',
   withCredentials: true,
   timeout: 8000,
-});
-
-api.interceptors.request.use((config) => {
-  const token = getStoredAuthToken();
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
 });
 
 export async function fetchHealth(): Promise<AppConfig & { status: string }> {
@@ -59,21 +26,16 @@ export async function fetchConfig(): Promise<AppConfig> {
 }
 
 export async function apiLoginSSO(): Promise<User> {
-  const { data } = await api.post<User & { access_token?: string }>('/auth/sso');
-  if (data.access_token) setStoredAuthToken(data.access_token);
-  const { access_token: _tok, ...user } = data;
-  return user;
+  const { data } = await api.post('/auth/sso');
+  return data;
 }
 
 export async function apiLoginLocal(username: string, password: string): Promise<User> {
-  const { data } = await api.post<User & { access_token?: string }>('/auth/login', { username, password });
-  if (data.access_token) setStoredAuthToken(data.access_token);
-  const { access_token: _tok, ...user } = data;
-  return user;
+  const { data } = await api.post('/auth/login', { username, password });
+  return data;
 }
 
 export async function apiLogout(): Promise<void> {
-  setStoredAuthToken(null);
   await api.post('/auth/logout');
 }
 

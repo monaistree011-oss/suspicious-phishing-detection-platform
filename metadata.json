@@ -1,5 +1,5 @@
 {
   "name": "Suspicious — Phishing Analysis Platform",
-  "description": "Phishing and threat analysis platform for triaging suspicious emails, URLs, files, IOCs, and threat campaigns.",
+  "description": "Phishing and threat analysis platform for inspecting suspicious emails, URLs, files, and indicators of compromise, with campaign clustering and analyst investigation workflows.",
   "requestFramePermissions": []
 }

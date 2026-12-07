@@ -3,7 +3,7 @@ export type SubmissionStatus = 'PENDING' | 'RUNNING' | 'DONE' | 'FAILURE';
 export type ArtifactType = 'MAIL' | 'URL' | 'FILE' | 'IP' | 'HASH' | 'IOC';
 export type MessageClassification = 'Safe' | 'Unwanted' | 'Suspicious' | 'Dangerous';
 
-export interface UserRecord {
+export interface StoredUser {
   id: number;
   name: string;
   email: string;
@@ -15,16 +15,16 @@ export interface UserRecord {
   created_at: string;
 }
 
-export interface ArtifactRecord {
+export interface StoredArtifact {
   id: number;
   submission_id: number;
   kind: string;
   value: string;
-  raw_value: string;
-  unwrapped_from?: string | null;
+  raw_value: string | null;
+  unwrapped_from: string | null;
 }
 
-export interface AnalysisReportRecord {
+export interface StoredAnalysisReport {
   id: number;
   submission_id: number;
   artifact_id: number | null;
@@ -42,7 +42,7 @@ export interface AnalysisReportRecord {
   evidence: Record<string, unknown>;
 }
 
-export interface CommentRecord {
+export interface StoredComment {
   id: number;
   submission_id: number;
   user_id: number;
@@ -53,7 +53,7 @@ export interface CommentRecord {
   created_at: string;
 }
 
-export interface SubmissionRecord {
+export interface StoredSubmission {
   id: number;
   user_id: number;
   artifact_display: string;
@@ -69,11 +69,14 @@ export interface SubmissionRecord {
   ai_score: number | null;
   ai_confidence: number | null;
   ai_category: string | null;
-  raw_payload: Record<string, unknown> | null;
   created_at: string;
+  raw_payload: Record<string, unknown> | null;
+  artifacts: StoredArtifact[];
+  reports: StoredAnalysisReport[];
+  comments: StoredComment[];
 }
 
-export interface MessageRecord {
+export interface StoredMessage {
   id: number;
   subject: string;
   sender: string;
@@ -84,13 +87,13 @@ export interface MessageRecord {
   sent_at: string;
 }
 
-export interface ReportedIOCRecord {
+export interface StoredIOC {
   id: number;
-  kind: 'url' | 'domain' | 'ip' | 'hash_md5' | 'hash_sha1' | 'hash_sha256' | 'filename' | 'email';
+  kind: string;
   value: string;
   threat_type: string | null;
   severity: 'low' | 'medium' | 'high' | 'critical';
   confidence: number | null;
-  reported_by: number | null;
+  reported_by: number;
   created_at: string;
 }
