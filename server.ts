@@ -66,6 +66,7 @@ async function startServer() {
         'POST /api/submissions',
         'POST /api/submissions/upload',
         'GET /api/submissions/:id',
+        'POST /api/submissions/:id/recheck',
         'POST /api/submissions/:id/comments',
         'GET /api/investigation',
         'PATCH /api/investigation/:id',

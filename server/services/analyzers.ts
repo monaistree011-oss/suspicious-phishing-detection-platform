@@ -90,6 +90,216 @@ function sequenceSimilarity(a: string, b: string): number {
 
 const HASH_HEX_RE = /^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64})$/;
 
+function buildVirusTotalStatsResult(
+  algorithm: string,
+  value: string,
+  stats: Record<string, unknown>,
+  attrs?: { meaningful_name?: string; type_description?: string }
+): AnalyzerResult | null {
+  if (typeof stats.malicious !== 'number' || typeof stats.suspicious !== 'number') {
+    return null;
+  }
+  const mal = stats.malicious;
+  const suspicious = stats.suspicious;
+  const harmless = typeof stats.harmless === 'number' ? stats.harmless : 0;
+  const undetected = typeof stats.undetected === 'number' ? stats.undetected : 0;
+  const totalEngines = mal + suspicious + harmless + undetected;
+  if (totalEngines <= 0) return null;
+
+  const vtUrl = `https://www.virustotal.com/gui/file/${value}`;
+
+  if (mal > 0 || suspicious > 0) {
+    const isMalicious = mal >= 3;
+    return {
+      analyzer_name: 'HashLookup',
+      analyzer_title: 'Hash check',
+      tier: 1,
+      verdict: isMalicious ? 'malicious' : 'suspicious',
+      risk_label: isMalicious ? 'High risk' : 'Needs attention',
+      counted: true,
+      status: 'SUCCESS',
+      confidence: isMalicious ? Math.min(98, 70 + mal * 2) : 60,
+      note: `VirusTotal reports ${mal} malicious and ${suspicious} suspicious engine results (${mal + suspicious}/${totalEngines} flagged); review the detections.`,
+      evidence: {
+        algorithm,
+        hash: value,
+        source: 'virustotal',
+        virustotal_status: 'checked',
+        detections: `${mal + suspicious}/${totalEngines}`,
+        malicious: mal,
+        suspicious,
+        harmless,
+        undetected,
+        meaningful_name: attrs?.meaningful_name,
+        type_description: attrs?.type_description,
+        vt_url: vtUrl,
+      },
+    };
+  }
+
+  return {
+    analyzer_name: 'HashLookup',
+    analyzer_title: 'Hash check',
+    tier: 1,
+    verdict: 'clean',
+    risk_label: 'No detections',
+    counted: true,
+    status: 'SUCCESS',
+    confidence: 0,
+    note: `VirusTotal reported 0 detections across ${totalEngines} engines; this does not guarantee safety.`,
+    evidence: {
+      algorithm,
+      hash: value,
+      source: 'virustotal',
+      virustotal_status: 'checked',
+      detections: `0/${totalEngines}`,
+      malicious: 0,
+      suspicious: 0,
+      harmless,
+      undetected,
+      meaningful_name: attrs?.meaningful_name,
+      type_description: attrs?.type_description,
+      vt_url: vtUrl,
+    },
+  };
+}
+
+async function fetchVirusTotalFileReport(
+  apiKey: string,
+  hash: string
+): Promise<{
+  kind: 'checked' | 'pending' | 'not_found' | 'error';
+  httpStatus?: number;
+  result?: AnalyzerResult;
+}> {
+  const algorithm = hash.length === 32 ? 'MD5' : hash.length === 40 ? 'SHA1' : 'SHA256';
+  const resp = await fetch(`https://www.virustotal.com/api/v3/files/${hash}`, {
+    headers: { 'x-apikey': apiKey },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (resp.status === 404) {
+    return { kind: 'not_found', httpStatus: 404 };
+  }
+  if (!resp.ok) {
+    return { kind: 'error', httpStatus: resp.status };
+  }
+  const json = (await resp.json()) as {
+    data?: {
+      attributes?: {
+        last_analysis_stats?: Record<string, unknown>;
+        meaningful_name?: string;
+        type_description?: string;
+      };
+    };
+  };
+  const attrs = json?.data?.attributes;
+  const stats = attrs?.last_analysis_stats;
+  if (stats) {
+    const built = buildVirusTotalStatsResult(algorithm, hash, stats, attrs);
+    if (built) return { kind: 'checked', result: built };
+  }
+  return { kind: 'pending' };
+}
+
+async function fetchVirusTotalAnalysis(
+  apiKey: string,
+  analysisId: string,
+  hash: string
+): Promise<{
+  kind: 'checked' | 'pending' | 'error';
+  httpStatus?: number;
+  result?: AnalyzerResult;
+}> {
+  const algorithm = hash.length === 32 ? 'MD5' : hash.length === 40 ? 'SHA1' : 'SHA256';
+  const resp = await fetch(
+    `https://www.virustotal.com/api/v3/analyses/${encodeURIComponent(analysisId)}`,
+    {
+      headers: { 'x-apikey': apiKey },
+      signal: AbortSignal.timeout(8000),
+    }
+  );
+  if (!resp.ok) {
+    return { kind: 'error', httpStatus: resp.status };
+  }
+  const json = (await resp.json()) as {
+    data?: {
+      attributes?: {
+        status?: string;
+        stats?: Record<string, unknown>;
+      };
+    };
+  };
+  const status = String(json?.data?.attributes?.status || '').toLowerCase();
+  const stats = json?.data?.attributes?.stats;
+  if (status === 'completed' && stats) {
+    // Best effort: fetch enriched file metadata too if already indexed
+    try {
+      const fileLookup = await fetchVirusTotalFileReport(apiKey, hash);
+      if (fileLookup.kind === 'checked' && fileLookup.result) {
+        return { kind: 'checked', result: fileLookup.result };
+      }
+    } catch {
+      // fall back to analysis stats directly
+    }
+    const built = buildVirusTotalStatsResult(algorithm, hash, stats);
+    if (built) return { kind: 'checked', result: built };
+  }
+  return { kind: 'pending' };
+}
+
+export async function refreshVirusTotalHashCheck(params: {
+  hash: string;
+  analysisId?: string;
+}): Promise<{
+  status: 'checked' | 'pending' | 'not_found' | 'not_configured' | 'error';
+  result?: AnalyzerResult;
+  note: string;
+}> {
+  const apiKey = settings.vtApiKey;
+  const hash = params.hash.trim().toLowerCase();
+  if (!apiKey) {
+    return { status: 'not_configured', note: 'VirusTotal is not configured.' };
+  }
+  if (!HASH_HEX_RE.test(hash)) {
+    return { status: 'error', note: 'Invalid file hash.' };
+  }
+
+  try {
+    const direct = await fetchVirusTotalFileReport(apiKey, hash);
+    if (direct.kind === 'checked' && direct.result) {
+      return { status: 'checked', result: direct.result, note: direct.result.note };
+    }
+    if (params.analysisId) {
+      const an = await fetchVirusTotalAnalysis(apiKey, params.analysisId, hash);
+      if (an.kind === 'checked' && an.result) {
+        return { status: 'checked', result: an.result, note: an.result.note };
+      }
+      if (an.kind === 'pending') {
+        return {
+          status: 'pending',
+          note: 'VirusTotal multi-engine analysis is still queued/in progress.',
+        };
+      }
+      return {
+        status: 'error',
+        note: `VirusTotal analysis lookup failed${an.httpStatus ? ` (HTTP ${an.httpStatus})` : ''}.`,
+      };
+    }
+    if (direct.kind === 'not_found') {
+      return { status: 'not_found', note: 'VirusTotal has no report for this hash.' };
+    }
+    if (direct.kind === 'pending') {
+      return { status: 'pending', note: 'VirusTotal analysis is still pending.' };
+    }
+    return {
+      status: 'error',
+      note: `VirusTotal lookup failed${direct.httpStatus ? ` (HTTP ${direct.httpStatus})` : ''}.`,
+    };
+  } catch {
+    return { status: 'error', note: 'VirusTotal lookup failed or timed out.' };
+  }
+}
+
 export async function runHashLookup(artifact: Record<string, unknown>): Promise<AnalyzerResult> {
   const candidates = [artifact.value, artifact.sha256, artifact.sha1, artifact.md5]
     .map((v) => String(v ?? '').trim().toLowerCase())
@@ -139,101 +349,71 @@ export async function runHashLookup(artifact: Record<string, unknown>): Promise<
 
   let vtNote = 'VirusTotal is not configured.';
   let vtStatus = 'not_configured';
+  let vtAnalysisId: string | undefined;
   const apiKey = settings.vtApiKey;
+  const vtUrl = `https://www.virustotal.com/gui/file/${value}`;
 
   if (apiKey) {
     try {
-      const resp = await fetch(`https://www.virustotal.com/api/v3/files/${value}`, {
-        headers: { 'x-apikey': apiKey },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (resp.ok) {
-        const json = (await resp.json()) as {
-          data?: {
-            attributes?: {
-              last_analysis_stats?: Record<string, unknown>;
-              meaningful_name?: string;
-              type_description?: string;
-              size?: number;
-            };
-          };
-        };
-        const attrs = json?.data?.attributes;
-        const stats = attrs?.last_analysis_stats;
-        if (stats && typeof stats.malicious === 'number' && typeof stats.suspicious === 'number') {
-          const mal = stats.malicious;
-          const suspicious = stats.suspicious;
-          const harmless = typeof stats.harmless === 'number' ? stats.harmless : 0;
-          const undetected = typeof stats.undetected === 'number' ? stats.undetected : 0;
-          const totalEngines = mal + suspicious + harmless + undetected;
-          const vtUrl = `https://www.virustotal.com/gui/file/${value}`;
+      const lookup = await fetchVirusTotalFileReport(apiKey, value);
+      if (lookup.kind === 'checked' && lookup.result) {
+        return lookup.result;
+      }
 
-          if (mal > 0 || suspicious > 0) {
-            const isMalicious = mal >= 3;
-            return {
-              analyzer_name: 'HashLookup',
-              analyzer_title: 'Hash check',
-              tier: 1,
-              verdict: isMalicious ? 'malicious' : 'suspicious',
-              risk_label: isMalicious ? 'High risk' : 'Needs attention',
-              counted: true,
-              status: 'SUCCESS',
-              confidence: isMalicious ? Math.min(98, 70 + mal * 2) : 60,
-              note: `VirusTotal reports ${mal} malicious and ${suspicious} suspicious engine results (${mal + suspicious}/${Math.max(1, totalEngines)} flagged); review the detections.`,
-              evidence: {
-                algorithm,
-                hash: value,
-                source: 'virustotal',
-                virustotal_status: 'checked',
-                detections: `${mal + suspicious}/${totalEngines}`,
-                malicious: mal,
-                suspicious,
-                harmless,
-                undetected,
-                meaningful_name: attrs?.meaningful_name,
-                type_description: attrs?.type_description,
-                vt_url: vtUrl,
-              },
-            };
+      if (lookup.kind === 'pending') {
+        vtNote = 'VirusTotal analysis is pending or returned no completed engine results.';
+        vtStatus = 'pending';
+      } else if (lookup.kind === 'not_found') {
+        const fileBytes = Buffer.isBuffer(artifact.file_bytes) ? artifact.file_bytes : null;
+        if (fileBytes && fileBytes.length > 0 && fileBytes.length <= 32 * 1024 * 1024) {
+          // Upload the file directly to VirusTotal when no report exists yet
+          const filename = String(artifact.filename || 'artifact.bin').slice(0, 200);
+          const form = new FormData();
+          form.append('file', new Blob([new Uint8Array(fileBytes)]), filename);
+
+          const uploadResp = await fetch('https://www.virustotal.com/api/v3/files', {
+            method: 'POST',
+            headers: { 'x-apikey': apiKey },
+            body: form,
+            signal: AbortSignal.timeout(20000),
+          });
+
+          if (uploadResp.ok) {
+            const upJson = (await uploadResp.json()) as { data?: { id?: string } };
+            const analysisId = upJson?.data?.id;
+            if (analysisId) {
+              vtAnalysisId = analysisId;
+              // Poll briefly in case VirusTotal completes quickly
+              for (let attempt = 0; attempt < 2; attempt++) {
+                await new Promise((r) => setTimeout(r, 2500));
+                const an = await fetchVirusTotalAnalysis(apiKey, analysisId, value);
+                if (an.kind === 'checked' && an.result) {
+                  return an.result;
+                }
+              }
+              vtStatus = 'pending';
+              vtNote =
+                'Submitted to VirusTotal for multi-engine scanning; analysis is queued and updating automatically.';
+            } else {
+              vtStatus = 'not_found';
+              vtNote = 'VirusTotal upload succeeded without an analysis ID.';
+            }
+          } else if (uploadResp.status === 429) {
+            vtStatus = 'error';
+            vtNote = 'VirusTotal API quota/rate limit reached while submitting file.';
+          } else {
+            vtStatus = 'error';
+            vtNote = `VirusTotal file submission failed (HTTP ${uploadResp.status}).`;
           }
-          if (harmless + undetected > 0) {
-            return {
-              analyzer_name: 'HashLookup',
-              analyzer_title: 'Hash check',
-              tier: 1,
-              verdict: 'clean',
-              risk_label: 'No detections',
-              counted: true,
-              status: 'SUCCESS',
-              confidence: 0,
-              note: `VirusTotal reported 0 detections across ${totalEngines} engines; this does not guarantee safety.`,
-              evidence: {
-                algorithm,
-                hash: value,
-                source: 'virustotal',
-                virustotal_status: 'checked',
-                detections: `0/${totalEngines}`,
-                malicious: 0,
-                suspicious: 0,
-                harmless,
-                undetected,
-                meaningful_name: attrs?.meaningful_name,
-                type_description: attrs?.type_description,
-                vt_url: vtUrl,
-              },
-            };
-          }
-          vtNote = 'VirusTotal analysis is pending or returned no completed engine results.';
-          vtStatus = 'pending';
         } else {
-          vtNote = 'VirusTotal report has no completed engine statistics yet.';
-          vtStatus = 'pending';
+          vtNote = 'VirusTotal has no report for this hash.';
+          vtStatus = 'not_found';
         }
-      } else if (resp.status === 404) {
-        vtNote = 'VirusTotal has no report for this hash.';
-        vtStatus = 'not_found';
       } else {
-        vtNote = `VirusTotal lookup failed (HTTP ${resp.status}).`;
+        vtNote =
+          lookup.httpStatus === 429
+            ? 'VirusTotal API rate limit reached; try again shortly.'
+            : `VirusTotal lookup failed (HTTP ${lookup.httpStatus ?? 'error'}).`;
         vtStatus = 'error';
       }
     } catch {
@@ -255,8 +435,10 @@ export async function runHashLookup(artifact: Record<string, unknown>): Promise<
     evidence: {
       algorithm,
       hash: value,
+      source: apiKey ? 'virustotal' : 'local',
       virustotal_status: vtStatus,
-      vt_url: `https://www.virustotal.com/gui/file/${value}`,
+      ...(vtAnalysisId ? { vt_analysis_id: vtAnalysisId } : {}),
+      vt_url: vtUrl,
     },
   };
 }
@@ -853,6 +1035,23 @@ export function runYaraRules(artifact: Record<string, unknown>): AnalyzerResult 
   };
 }
 
+function detectStaticFileType(buf: Buffer, filename: string): string {
+  if (buf.length >= 2 && buf[0] === 0x4d && buf[1] === 0x5a) return 'Windows PE executable (MZ)';
+  if (buf.length >= 4 && buf.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) return 'Linux ELF binary';
+  if (buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === '%PDF') return 'PDF document';
+  if (buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && (buf[2] === 0x03 || buf[2] === 0x05)) {
+    const lower = filename.toLowerCase();
+    if (lower.endsWith('.xlsm') || lower.endsWith('.docm') || lower.endsWith('.pptm')) return 'Macro-enabled Office OpenXML';
+    if (lower.endsWith('.xlsx') || lower.endsWith('.docx') || lower.endsWith('.pptx')) return 'Office OpenXML document';
+    return 'ZIP archive';
+  }
+  if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'PNG image';
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'JPEG image';
+  const head = buf.subarray(0, 6).toString('ascii');
+  if (head === 'GIF87a' || head === 'GIF89a') return 'GIF image';
+  return 'Generic / text payload';
+}
+
 export function runStaticFileInspector(artifact: Record<string, unknown>): AnalyzerResult {
   const content = artifact.file_bytes;
   if (!Buffer.isBuffer(content) || !content.length) {
@@ -870,6 +1069,8 @@ export function runStaticFileInspector(artifact: Record<string, unknown>): Analy
     };
   }
 
+  const filename = String(artifact.filename || '');
+  const detectedType = detectStaticFileType(content, filename);
   const text = content.toString('latin1');
   if (text.includes(EICAR_SIGNATURE)) {
     return {
@@ -882,7 +1083,7 @@ export function runStaticFileInspector(artifact: Record<string, unknown>): Analy
       status: 'SUCCESS',
       confidence: 99,
       note: 'EICAR antivirus test signature found; this is a harmless test signature, not malware.',
-      evidence: { matched_rule: 'eicar_test_signature', bytes_checked: content.length },
+      evidence: { matched_rule: 'eicar_test_signature', detected_type: detectedType, bytes_checked: content.length },
     };
   }
 
@@ -897,7 +1098,34 @@ export function runStaticFileInspector(artifact: Record<string, unknown>): Analy
       status: 'SUCCESS',
       confidence: 65,
       note: 'An encoded PowerShell command was found; review the file before opening it.',
-      evidence: { matched_rule: 'encoded_powershell', bytes_checked: content.length },
+      evidence: { matched_rule: 'encoded_powershell', detected_type: detectedType, bytes_checked: content.length },
+    };
+  }
+
+  const suspiciousApis: Array<[string, RegExp]> = [
+    ['powershell_iex', /\b(?:Invoke-Expression|IEX\s*\(|DownloadString\s*\()/i],
+    ['wscript_shell', /\b(?:WScript\.Shell|CreateObject\s*\(\s*["']WScript|Shell\.Application)/i],
+    ['lolbin_download', /\b(?:certutil\s+-urlcache|bitsadmin\s+\/transfer|mshta\s+https?:)/i],
+    ['obfuscated_js_eval', /\beval\s*\(\s*(?:atob|unescape|String\.fromCharCode)\s*\(/i],
+    ['pipe_to_shell', /(?:curl|wget)\s+[^\n|]{4,120}\|\s*(?:sh|bash|zsh)\b/i],
+  ];
+  const matchedPatterns = suspiciousApis.filter(([, re]) => re.test(text)).map(([name]) => name);
+  if (matchedPatterns.length > 0) {
+    return {
+      analyzer_name: 'StaticFileInspector',
+      analyzer_title: 'Static file content check',
+      tier: 2,
+      verdict: 'suspicious',
+      risk_label: 'Needs attention',
+      counted: true,
+      status: 'SUCCESS',
+      confidence: 72,
+      note: `Detected suspicious execution/downloader pattern (${matchedPatterns.join(', ')}) in ${detectedType}.`,
+      evidence: {
+        matched_patterns: matchedPatterns,
+        detected_type: detectedType,
+        bytes_checked: content.length,
+      },
     };
   }
 
@@ -910,8 +1138,8 @@ export function runStaticFileInspector(artifact: Record<string, unknown>): Analy
     counted: true,
     status: 'SUCCESS',
     confidence: 0,
-    note: 'No supported signatures matched. This limited check cannot establish that the file is safe.',
-    evidence: { bytes_checked: content.length },
+    note: `Static check completed (${detectedType}, ${content.length} bytes); no suspicious execution signatures matched.`,
+    evidence: { detected_type: detectedType, bytes_checked: content.length },
   };
 }
 

@@ -4,7 +4,7 @@ import multer from 'multer';
 import { getCurrentUser, type AuthedRequest } from '../auth.ts';
 import { parseEmlBytes } from '../services/emlParser.ts';
 import { parseIndicators, type ParsedIndicatorItem } from '../services/iocParser.ts';
-import { runSubmissionAnalysis } from '../services/pipeline.ts';
+import { recheckSubmissionWithVirusTotal, runSubmissionAnalysis } from '../services/pipeline.ts';
 import { store } from '../store.ts';
 import type { ArtifactType, SubmissionRecord } from '../types.ts';
 
@@ -276,6 +276,21 @@ submissionsRouter.get('/api/submissions/:id/analysis', getCurrentUser, (req: Aut
     return;
   }
   res.json(serializeSubmission(sub).reports);
+});
+
+submissionsRouter.post('/api/submissions/:id/recheck', getCurrentUser, async (req: AuthedRequest, res) => {
+  const user = req.currentUser!;
+  const sub = store.submissions.find((s) => s.id === Number(req.params.id));
+  if (!sub) {
+    res.status(404).json({ detail: 'Case not found' });
+    return;
+  }
+  if (!user.is_cert && sub.user_id !== user.id) {
+    res.status(403).json({ detail: 'Access denied' });
+    return;
+  }
+  await recheckSubmissionWithVirusTotal(sub.id);
+  res.json(serializeSubmission(sub));
 });
 
 submissionsRouter.post('/api/submissions/:id/comments', getCurrentUser, (req: AuthedRequest, res) => {

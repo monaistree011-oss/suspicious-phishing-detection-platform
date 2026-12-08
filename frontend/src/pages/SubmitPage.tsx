@@ -135,7 +135,9 @@ export const SubmitPage: React.FC = () => {
             </Typography>
           </Box>
           <Typography sx={{ fontSize: '13.5px', color: TOKENS.textMuted, mb: 2 }}>
-            Submit an .eml email or file for available heuristic and hash checks.
+            {config.virustotal_configured
+              ? 'Submit an .eml email or file for static, YARA, and VirusTotal multi-engine scanning.'
+              : 'Submit an .eml email or file for available static and YARA checks.'}
           </Typography>
 
           <input

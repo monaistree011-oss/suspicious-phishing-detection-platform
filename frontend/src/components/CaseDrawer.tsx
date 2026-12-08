@@ -31,6 +31,7 @@ import MoreHorizRoundedIcon from '@mui/icons-material/MoreHorizRounded';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
+import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import { AnalysisReport, Submission, SubmissionStatus, Verdict } from '../types';
 import { TOKENS } from '../theme';
 import { VerdictPill } from './VerdictPill';
@@ -70,10 +71,11 @@ export const CaseDrawer: React.FC<CaseDrawerProps> = ({
   mode = 'user',
 }) => {
   const { showToast } = useToast();
-  const { addComment, updateSubmissionMeta } = useAuth();
+  const { addComment, updateSubmissionMeta, recheckSubmission } = useAuth();
 
   const [tab, setTab] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
   const [showBreakdown, setShowBreakdown] = useState(true);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null);
@@ -117,6 +119,18 @@ export const CaseDrawer: React.FC<CaseDrawerProps> = ({
     return Array.from(map.entries()).map(([key, val]) => ({ key, ...val }));
   }, [submission?.reports]);
 
+  const hashReport = (submission?.reports ?? []).find((r) => r.analyzer_name === 'HashLookup');
+  const vtStatus = hashReport?.evidence?.virustotal_status;
+
+  useEffect(() => {
+    if (!open || !submission?.id || vtStatus !== 'pending') return;
+    const id = submission.id;
+    const interval = setInterval(() => {
+      recheckSubmission(id).catch(() => {});
+    }, 6000);
+    return () => clearInterval(interval);
+  }, [open, submission?.id, vtStatus, recheckSubmission]);
+
   if (!submission) return null;
 
   const topPalette = TOKENS.verdict[submission.verdict] ?? TOKENS.verdict.INCONCLUSIVE;
@@ -134,16 +148,43 @@ export const CaseDrawer: React.FC<CaseDrawerProps> = ({
   const highestRiskReports = (submission.reports ?? []).filter(
     (r) => r.verdict === 'malicious' || r.verdict === 'suspicious'
   );
-  const hashReport = (submission.reports ?? []).find((r) => r.analyzer_name === 'HashLookup');
-  const vtStatus = hashReport?.evidence?.virustotal_status;
   const unavailableChecks = (submission.reports ?? []).filter((r) => r.status === 'ERROR' || r.status === 'UNAVAILABLE');
+  const vtDetections = typeof hashReport?.evidence?.detections === 'string'
+    ? hashReport.evidence.detections
+    : undefined;
+  const canRecheckVt = vtStatus === 'pending' || vtStatus === 'not_found' || vtStatus === 'error';
+
   const fileInconclusiveReason = unavailableChecks.length > 0
     ? `Some checks could not complete: ${unavailableChecks.map((r) => r.analyzer_title).join(', ')}. Open Analysis for details.`
-    : vtStatus === 'not_found'
-      ? 'VirusTotal has no report for this file’s hash. The local checks found no matching indicators, but cannot determine whether the file is safe.'
-      : vtStatus === 'not_configured'
-        ? 'VirusTotal hash checking is not configured. The available checks cannot determine whether the file is safe.'
-        : 'The available checks did not provide enough evidence to determine whether this file is safe. Open Analysis for details.';
+    : vtStatus === 'pending'
+      ? 'File submitted to VirusTotal for multi-engine scanning. Analysis is queued and will update automatically shortly.'
+      : vtStatus === 'not_found'
+        ? 'VirusTotal has no report for this file’s hash yet. Local checks found no malicious indicators.'
+        : vtStatus === 'not_configured'
+          ? 'VirusTotal hash checking is not configured. The available local checks cannot establish whether the file is safe.'
+          : vtStatus === 'error'
+            ? 'VirusTotal check encountered an error or rate limit. You can retry checking VirusTotal.'
+            : 'The available checks did not provide enough evidence to determine whether this file is safe. Open Analysis for details.';
+
+  const handleRecheckVt = async () => {
+    if (rechecking) return;
+    setRechecking(true);
+    try {
+      const updated = await recheckSubmission(submission.id);
+      const nextStatus = updated.reports?.find((r) => r.analyzer_name === 'HashLookup')?.evidence?.virustotal_status;
+      if (nextStatus === 'checked') {
+        showToast('VirusTotal scan completed');
+      } else if (nextStatus === 'pending') {
+        showToast('VirusTotal analysis is still in progress');
+      } else {
+        showToast('VirusTotal status refreshed');
+      }
+    } catch {
+      showToast('Failed to refresh VirusTotal scan', 'error');
+    } finally {
+      setRechecking(false);
+    }
+  };
 
   const handleSaveEdit = () => {
     updateSubmissionMeta(submission.id, {
@@ -290,13 +331,32 @@ export const CaseDrawer: React.FC<CaseDrawerProps> = ({
           </Box>
 
           {submission.type === 'FILE' && submission.verdict === 'INCONCLUSIVE' && (
-            <Alert severity="info" sx={{ mb: 1.5 }}>
+            <Alert
+              severity="info"
+              sx={{ mb: 1.5, alignItems: 'center' }}
+              action={
+                canRecheckVt ? (
+                  <Button
+                    color="inherit"
+                    size="small"
+                    startIcon={<RefreshRoundedIcon sx={{ fontSize: 16 }} />}
+                    disabled={rechecking}
+                    onClick={handleRecheckVt}
+                    sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}
+                  >
+                    {rechecking ? 'Checking...' : 'Refresh VT'}
+                  </Button>
+                ) : undefined
+              }
+            >
               {fileInconclusiveReason}
             </Alert>
           )}
           {submission.type === 'FILE' && submission.verdict === 'SAFE' && (
-            <Alert severity="info" sx={{ mb: 1.5 }}>
-              No indicators were found by the limited checks. {vtStatus === 'not_found' ? 'VirusTotal has no report for this file. ' : vtStatus === 'not_configured' ? 'VirusTotal is not configured. ' : ''}This result does not guarantee the file is safe.
+            <Alert severity="success" sx={{ mb: 1.5 }}>
+              {vtStatus === 'checked'
+                ? `VirusTotal (${vtDetections || '0 detections'}) and local static/YARA checks found no malicious indicators. While no automated scan guarantees safety, all checks completed cleanly.`
+                : 'No indicators were found by the available checks. This result does not guarantee the file is safe.'}
             </Alert>
           )}
 

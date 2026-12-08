@@ -116,6 +116,11 @@ export async function apiUploadArtifactSubmission(
   return data;
 }
 
+export async function apiRecheckSubmission(submissionId: number): Promise<Submission> {
+  const { data } = await api.post(`/submissions/${submissionId}/recheck`, {}, { timeout: 20000 });
+  return data;
+}
+
 export async function apiAddComment(
   submissionId: number,
   body: string,

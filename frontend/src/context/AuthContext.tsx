@@ -11,6 +11,7 @@ import {
   apiLoginLocal,
   apiLoginSSO,
   apiLogout,
+  apiRecheckSubmission,
   apiUpdateInvestigationCase,
   apiUpdateMe,
   apiUploadArtifactSubmission,
@@ -40,6 +41,7 @@ interface AuthContextValue {
     contextText: string,
     fileObj?: File
   ) => Promise<Submission>;
+  recheckSubmission: (submissionId: number) => Promise<Submission>;
   addComment: (submissionId: number, body: string, isInternal: boolean) => void;
   updateSubmissionMeta: (
     submissionId: number,
@@ -185,6 +187,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     },
     []
   );
+
+  const recheckSubmission = useCallback(async (submissionId: number): Promise<Submission> => {
+    const updated = await apiRecheckSubmission(submissionId);
+    const applyUpdated = (list: Submission[]) =>
+      list.map((sub) => (sub.id === submissionId ? updated : sub));
+    setSubmissions(applyUpdated);
+    setInvestigationCases(applyUpdated);
+    return updated;
+  }, []);
   const addComment = useCallback(
     (submissionId: number, body: string, isInternal: boolean) => {
       if (!body.trim() || !user) return;
@@ -244,6 +255,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updateProfile,
         createIndicatorSubmission,
         createArtifactSubmission,
+        recheckSubmission,
         addComment,
         updateSubmissionMeta,
       }}
