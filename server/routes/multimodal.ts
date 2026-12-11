@@ -197,6 +197,10 @@ multimodalRouter.post(
     const model = String(req.body?.model || '').trim();
     const mode = String(req.body?.mode || '') as DetectionMode;
     const query = String(req.body?.query || '').trim();
+    const senderAddress =
+      typeof req.body?.senderAddress === 'string' ? req.body.senderAddress.trim().slice(0, 320) : '';
+    const subject =
+      typeof req.body?.subject === 'string' ? req.body.subject.trim().slice(0, 500) : '';
     const legitimateDomain =
       typeof req.body?.legitimateDomain === 'string' ? req.body.legitimateDomain.trim() : '';
     const legitimateUrl =
@@ -254,7 +258,7 @@ multimodalRouter.post(
         res.status(400).json({ detail: 'Image must be PNG, JPEG, GIF, or WebP' });
         return;
       }
-    } else if (!query) {
+    } else if (!query && !senderAddress && !subject) {
       res.status(400).json({ detail: 'Enter content to analyze' });
       return;
     }
@@ -262,6 +266,8 @@ multimodalRouter.post(
     const localPipeline = await runLocalMultimodalPipeline({
       mode,
       text: query,
+      senderAddress,
+      subject,
       imageBuffer: imageBuf,
       legitimateDomain,
       legitimateUrl,
@@ -269,6 +275,8 @@ multimodalRouter.post(
 
     const contextSections = [
       `Mode: ${mode}`,
+      senderAddress ? `Sender Address: ${senderAddress}` : '',
+      subject ? `Email Subject: ${subject}` : '',
       query ? `User content:\n${query}` : '',
       localPipeline.ocr_text ? `OCR-extracted text from image:\n${localPipeline.ocr_text}` : '',
       localPipeline.extracted_url ? `Extracted URL: ${localPipeline.extracted_url}` : '',

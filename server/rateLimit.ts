@@ -64,8 +64,6 @@ export function createRateLimiter() {
       reqPath.startsWith('/api/v1/health') ||
       reqPath.startsWith('/api/v1/status') ||
       reqPath.startsWith('/api/v1/llm/') ||
-      reqPath.startsWith('/api/v1/dataset/summary') ||
-      reqPath.startsWith('/api/v1/dataset/samples') ||
       reqPath.startsWith('/api/auth/')
     ) {
       next();

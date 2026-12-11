@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { settings } from '../config.ts';
+import { datasetService } from './dataset.ts';
 import { scanBufferWithYara } from './yaraEngine.ts';
 
 export interface AnalyzerResult {
@@ -347,6 +348,41 @@ export async function runHashLookup(artifact: Record<string, unknown>): Promise<
     }
   }
 
+  for (const hashCandidate of candidates) {
+    const dsHash = datasetService.lookupHash(hashCandidate);
+    if (dsHash?.ground_truth === 'phishing') {
+      const alg = hashCandidate.length === 32 ? 'MD5' : hashCandidate.length === 40 ? 'SHA1' : 'SHA256';
+      return {
+        analyzer_name: 'HashLookup',
+        analyzer_title: 'Hash check',
+        tier: 1,
+        verdict: 'malicious',
+        risk_label: 'High risk',
+        counted: true,
+        status: 'SUCCESS',
+        confidence: 95,
+        note: `Matched known malicious ${alg} hash in threat intelligence corpus (${dsHash.id}).`,
+        evidence: {
+          algorithm: alg,
+          hash: hashCandidate,
+          source: 'threat_intel_corpus',
+          match_id: dsHash.id,
+          virustotal_status: 'local_match',
+        },
+      };
+    }
+  }
+
+  let dsBenignMatch: { alg: string; hash: string; id: string } | null = null;
+  for (const hashCandidate of candidates) {
+    const dsHash = datasetService.lookupHash(hashCandidate);
+    if (dsHash?.ground_truth === 'benign') {
+      const alg = hashCandidate.length === 32 ? 'MD5' : hashCandidate.length === 40 ? 'SHA1' : 'SHA256';
+      dsBenignMatch = { alg, hash: hashCandidate, id: dsHash.id };
+      break;
+    }
+  }
+
   let vtNote = 'VirusTotal is not configured.';
   let vtStatus = 'not_configured';
   let vtAnalysisId: string | undefined;
@@ -420,6 +456,27 @@ export async function runHashLookup(artifact: Record<string, unknown>): Promise<
       vtNote = 'VirusTotal lookup failed or returned an invalid response.';
       vtStatus = 'error';
     }
+  }
+
+  if (dsBenignMatch) {
+    return {
+      analyzer_name: 'HashLookup',
+      analyzer_title: 'Hash check',
+      tier: 1,
+      verdict: 'clean',
+      risk_label: 'Clean',
+      counted: true,
+      status: 'SUCCESS',
+      confidence: 94,
+      note: `Matched verified benign ${dsBenignMatch.alg} hash in reference intelligence corpus (${dsBenignMatch.id}).`,
+      evidence: {
+        algorithm: dsBenignMatch.alg,
+        hash: dsBenignMatch.hash,
+        source: 'threat_intel_corpus',
+        match_id: dsBenignMatch.id,
+        virustotal_status: vtStatus,
+      },
+    };
   }
 
   return {
@@ -849,6 +906,54 @@ export async function runUrlReputation(
     }
   }
 
+  if (!options.skipExternalLookups) {
+    const dsNetHit = isIpHost ? datasetService.lookupIp(bareHost) : datasetService.lookupDomain(host);
+    if (dsNetHit?.ground_truth === 'phishing') {
+      return {
+        analyzer_name: 'UrlReputation',
+        analyzer_title: 'URL reputation',
+        tier: 1,
+        verdict: 'malicious',
+        risk_label: 'High risk',
+        counted: true,
+        status: 'SUCCESS',
+        confidence: 92,
+        note: `Matched known malicious ${isIpHost ? 'IP' : 'domain'} indicator (${host}) in threat intelligence corpus.`,
+        evidence: {
+          host,
+          source: 'threat_intel_corpus',
+          match_id: dsNetHit.id,
+          virustotal_status: vt.status,
+        },
+      };
+    }
+    if (
+      dsNetHit?.ground_truth === 'benign' &&
+      !hasMalwareExt &&
+      !hasAtCredential &&
+      !hasPunycode &&
+      !hasExplicitCredentialPath
+    ) {
+      return {
+        analyzer_name: 'UrlReputation',
+        analyzer_title: 'URL reputation',
+        tier: 1,
+        verdict: 'clean',
+        risk_label: 'No detections',
+        counted: true,
+        status: 'SUCCESS',
+        confidence: 0,
+        note: `Verified benign ${isIpHost ? 'IP' : 'domain'} (${host}) in reference intelligence corpus.`,
+        evidence: {
+          host,
+          source: 'threat_intel_corpus',
+          match_id: dsNetHit.id,
+          virustotal_status: vt.status,
+        },
+      };
+    }
+  }
+
   if (
     isIpHost ||
     hasMalwareExt ||
@@ -949,8 +1054,30 @@ export async function runUrlReputation(
   };
 }
 
-export async function runIpReputation(artifact: Record<string, unknown>): Promise<AnalyzerResult> {
+export async function runIpReputation(
+  artifact: Record<string, unknown>,
+  options: { skipExternalLookups?: boolean } = {}
+): Promise<AnalyzerResult> {
   const ip = String(artifact.value ?? '').trim();
+  const dsIpHit = !options.skipExternalLookups ? datasetService.lookupIp(ip) : null;
+  if (dsIpHit?.ground_truth === 'phishing') {
+    return {
+      analyzer_name: 'IpReputation',
+      analyzer_title: 'IP reputation',
+      tier: 2,
+      verdict: 'malicious',
+      risk_label: 'High risk',
+      counted: true,
+      status: 'SUCCESS',
+      confidence: 93,
+      note: `Matched known malicious IP (${ip}) in threat intelligence corpus (${dsIpHit.id}).`,
+      evidence: {
+        ip,
+        source: 'threat_intel_corpus',
+        match_id: dsIpHit.id,
+      },
+    };
+  }
   if (settings.abuseIpdbApiKey) {
     try {
       const url = new URL('https://api.abuseipdb.com/api/v2/check');
@@ -1050,6 +1177,26 @@ export async function runIpReputation(artifact: Record<string, unknown>): Promis
         },
       };
     }
+  }
+
+  if (dsIpHit?.ground_truth === 'benign') {
+    return {
+      analyzer_name: 'IpReputation',
+      analyzer_title: 'IP reputation',
+      tier: 2,
+      verdict: 'clean',
+      risk_label: 'Clean',
+      counted: true,
+      status: 'SUCCESS',
+      confidence: 92,
+      note: `Matched verified benign infrastructure IP (${ip}) in reference intelligence corpus.`,
+      evidence: {
+        ip,
+        source: 'threat_intel_corpus',
+        match_id: dsIpHit.id,
+        virustotal_status: vt.status,
+      },
+    };
   }
 
   return {

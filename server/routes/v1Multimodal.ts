@@ -7,7 +7,6 @@ import {
   PayloadTooLargeError,
   UnsupportedMediaError,
 } from '../errors.ts';
-import { datasetService, type DatasetItemType, type DatasetLabel } from '../services/dataset.ts';
 import { extractSingleUrl, fuseAll, fusedProbToVerdict } from '../services/fusion.ts';
 import { llmService } from '../services/llm.ts';
 import { broadcastEvent } from '../services/monitoring.ts';
@@ -256,64 +255,44 @@ v1MultimodalRouter.get('/api/v1/status', (req, res) => {
       per_minute: settings.rateLimitPerMinute,
       ai_per_minute: settings.rateLimitAiPerMinute,
     },
-    dataset: datasetService.getSummary(),
   });
 });
-
-v1MultimodalRouter.get('/api/v1/dataset/summary', (_req, res) => {
-  res.json(datasetService.getSummary());
-});
-
-v1MultimodalRouter.get('/api/v1/dataset/samples', (req, res) => {
-  const rawType = typeof req.query.type === 'string' ? req.query.type.toLowerCase() : 'all';
-  const type = (['all', 'url', 'email', 'sms', 'script'].includes(rawType) ? rawType : 'all') as
-    | 'all'
-    | DatasetItemType;
-  const rawLabel = typeof req.query.label === 'string' ? req.query.label.toLowerCase() : 'all';
-  const label = (['all', 'phishing', 'benign'].includes(rawLabel) ? rawLabel : 'all') as
-    | 'all'
-    | DatasetLabel;
-  const split = typeof req.query.split === 'string' ? req.query.split : 'all';
-  const q = typeof req.query.q === 'string' ? req.query.q : '';
-  const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 24;
-  const offset = typeof req.query.offset === 'string' ? Number(req.query.offset) : 0;
-
-  res.json(datasetService.querySamples({ type, label, split, q, limit, offset }));
-});
-
-v1MultimodalRouter.post(
-  '/api/v1/dataset/evaluate',
-  asyncHandler(async (req, res) => {
-    const rawType = typeof req.body?.type === 'string' ? req.body.type.toLowerCase() : 'all';
-    const type = (['all', 'url', 'email', 'sms', 'script'].includes(rawType) ? rawType : 'all') as
-      | 'all'
-      | DatasetItemType;
-    const split = typeof req.body?.split === 'string' ? req.body.split : 'all';
-    const limit = Number(req.body?.limit) || 20;
-    const report = await datasetService.evaluateBatch({ type, split, limit });
-    res.json(report);
-  })
-);
 
 v1MultimodalRouter.post(
   '/api/v1/analyze/text',
   asyncHandler(async (req, res) => {
     const rawText = typeof req.body?.text === 'string' ? req.body.text : '';
+    const rawSender = typeof req.body?.senderAddress === 'string' ? req.body.senderAddress : '';
+    const rawSubject = typeof req.body?.subject === 'string' ? req.body.subject : '';
     const text = validateTextOrThrow(rawText);
-    if (!text) {
-      throw new BadInputError('Text input is required.');
+    const senderAddress = validateTextOrThrow(rawSender).slice(0, 320);
+    const subject = validateTextOrThrow(rawSubject).slice(0, 500);
+    if (!text && !senderAddress && !subject) {
+      throw new BadInputError('Text, sender address, or subject input is required.');
     }
 
     const userId = resolveRequestUser(req)?.id;
     const rawMode = typeof req.body?.mode === 'string' ? req.body.mode.toLowerCase().trim() : 'text';
     const scanMode = ['emails', 'sms', 'script', 'text'].includes(rawMode) ? rawMode : 'text';
-    const base = await runLocalMultimodalPipeline({ mode: scanMode as 'text', text });
-    const enriched = await enrichWithLlm({ modality: 'text', base, content: text, userId });
+    const base = await runLocalMultimodalPipeline({
+      mode: scanMode as 'text',
+      text,
+      senderAddress,
+      subject,
+    });
+    const combinedContent = [
+      senderAddress ? `Sender: ${senderAddress}` : '',
+      subject ? `Subject: ${subject}` : '',
+      text,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const enriched = await enrichWithLlm({ modality: 'text', base, content: combinedContent, userId });
     emitTelemetry(scanMode, enriched.verdict, enriched.explanation, enriched.extracted_url);
     const scan = recordDetectionSubmission({
       userId,
       mode: scanMode,
-      inputText: text,
+      inputText: combinedContent,
       verdict: enriched.verdict,
       phishingScore: enriched.phishing_score,
       extractedUrl: enriched.extracted_url,

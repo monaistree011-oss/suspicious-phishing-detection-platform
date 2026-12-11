@@ -19,6 +19,7 @@ import { llmVerifyRouter } from './server/routes/llmVerify.ts';
 import { byoLlmRouter } from './server/routes/byoLlm.ts';
 import { v1MultimodalRouter } from './server/routes/v1Multimodal.ts';
 import { fileScanRouter } from './server/routes/fileScan.ts';
+import { modelMetricsRouter } from './server/routes/modelMetrics.ts';
 import { initMonitoringSocket } from './server/services/monitoring.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -106,13 +107,12 @@ async function startServer() {
         'POST /api/v1/analyze/image',
         'POST /api/v1/analyze/multimodal',
         'POST /api/v1/chat',
-        'GET /api/v1/dataset/summary',
-        'GET /api/v1/dataset/samples',
-        'POST /api/v1/dataset/evaluate',
         'GET /api/v1/monitoring/events',
         'POST /api/v1/monitoring/probe',
         'POST /api/scan/file',
         'POST /api/analyze-file',
+        'GET /api/model/metrics',
+        'POST /api/model/metrics/refresh',
         'GET /api/llm/config',
         'PUT /api/llm/config',
         'DELETE /api/llm/config',
@@ -130,6 +130,7 @@ async function startServer() {
   app.use(iocsRouter);
   app.use(detectionRouter);
   app.use(fileScanRouter);
+  app.use(modelMetricsRouter);
   app.use(byoLlmRouter);
   app.use(multimodalRouter);
   app.use('/api/v1', createRateLimiter());

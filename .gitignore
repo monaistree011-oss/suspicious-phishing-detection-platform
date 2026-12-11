@@ -7,7 +7,7 @@
 *.sqlite*
 *.log
 
-# Build output & AI Studio internal directories
+# Build output & local tooling
 node_modules/
 dist/
 frontend/dist/

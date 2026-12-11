@@ -10,7 +10,6 @@ import { HomePage } from './pages/HomePage';
 import { SubmitPage } from './pages/SubmitPage';
 import { SubmissionsPage } from './pages/SubmissionsPage';
 import { InvestigationPage } from './pages/InvestigationPage';
-import { DashboardPage } from './pages/DashboardPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AboutPage } from './pages/AboutPage';
@@ -18,10 +17,10 @@ import { HelpPage } from './pages/HelpPage';
 import { AIShieldHudPage } from './pages/AIShieldHudPage';
 import { SecurityDashboardPage } from './pages/SecurityDashboardPage';
 import { DetectionPage } from './pages/DetectionPage';
-import { DatasetPage } from './pages/DatasetPage';
 import { DocsPage } from './pages/DocsPage';
 import { MonitoringPage } from './pages/MonitoringPage';
 import { IOCManagementPage } from './pages/IOCManagementPage';
+import { ModelPerformancePage } from './pages/ModelPerformancePage';
 
 interface ThemeModeCtx {
   mode: 'dark' | 'light';
@@ -48,10 +47,9 @@ const AppRoutes: React.FC = () => (
     <Route path="/" element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
     <Route path="/submit" element={<ProtectedRoute><SubmitPage /></ProtectedRoute>} />
     <Route path="/submissions" element={<ProtectedRoute><SubmissionsPage /></ProtectedRoute>} />
-    <Route path="/dashboard" element={<ProtectedRoute requireCert><DashboardPage /></ProtectedRoute>} />
     <Route path="/security-dashboard" element={<ProtectedRoute requireCert><SecurityDashboardPage /></ProtectedRoute>} />
     <Route path="/detection" element={<ProtectedRoute><DetectionPage /></ProtectedRoute>} />
-    <Route path="/dataset" element={<ProtectedRoute><DatasetPage /></ProtectedRoute>} />
+    <Route path="/model-performance" element={<ProtectedRoute><ModelPerformancePage /></ProtectedRoute>} />
     <Route path="/docs" element={<ProtectedRoute><DocsPage /></ProtectedRoute>} />
     <Route path="/monitoring" element={<ProtectedRoute requireCert><MonitoringPage /></ProtectedRoute>} />
     <Route path="/iocs" element={<ProtectedRoute requireCert><IOCManagementPage /></ProtectedRoute>} />

@@ -14,13 +14,13 @@ import {
 import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
 import NoteAddOutlinedIcon from '@mui/icons-material/NoteAddOutlined';
 import AssignmentTurnedInOutlinedIcon from '@mui/icons-material/AssignmentTurnedInOutlined';
-import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined';
 import ManageSearchOutlinedIcon from '@mui/icons-material/ManageSearchOutlined';
 import SearchOutlinedIcon from '@mui/icons-material/SearchOutlined';
 import CodeRoundedIcon from '@mui/icons-material/CodeRounded';
 import RadarOutlinedIcon from '@mui/icons-material/RadarOutlined';
 import StorageOutlinedIcon from '@mui/icons-material/StorageOutlined';
 import SecurityOutlinedIcon from '@mui/icons-material/SecurityOutlined';
+import InsightsOutlinedIcon from '@mui/icons-material/InsightsOutlined';
 import PersonOutlineOutlinedIcon from '@mui/icons-material/PersonOutlineOutlined';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
@@ -72,13 +72,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { label: 'Home', path: '/', icon: <HomeOutlinedIcon sx={{ fontSize: 19 }} /> },
     { label: 'Submit', path: '/submit', icon: <NoteAddOutlinedIcon sx={{ fontSize: 19 }} /> },
     { label: 'Detection', path: '/detection', icon: <SearchOutlinedIcon sx={{ fontSize: 19 }} /> },
+    { label: 'Model Performance', path: '/model-performance', icon: <InsightsOutlinedIcon sx={{ fontSize: 19 }} /> },
     { label: 'API Docs', path: '/docs', icon: <CodeRoundedIcon sx={{ fontSize: 19 }} /> },
     { label: 'My submissions', path: '/submissions', icon: <AssignmentTurnedInOutlinedIcon sx={{ fontSize: 19 }} /> },
   ];
 
   const workspaceItems: NavItem[] = user?.is_cert
     ? [
-        { label: 'Dashboard', path: '/dashboard', icon: <DashboardOutlinedIcon sx={{ fontSize: 19 }} /> },
         { label: 'Security Dashboard', path: '/security-dashboard', icon: <SecurityOutlinedIcon sx={{ fontSize: 19 }} /> },
         { label: 'Real-Time Monitoring', path: '/monitoring', icon: <RadarOutlinedIcon sx={{ fontSize: 19 }} /> },
         { label: 'IOC Management', path: '/iocs', icon: <StorageOutlinedIcon sx={{ fontSize: 19 }} /> },

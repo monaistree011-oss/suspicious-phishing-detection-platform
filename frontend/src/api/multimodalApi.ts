@@ -385,8 +385,21 @@ export async function postMultipartResilient<T = unknown>(
   }
 }
 
-export async function textCheck<T = unknown>(text: string, mode?: string) {
-  return postJsonResilient<T>('/analyze/text', mode ? { text, mode } : { text }, 'v1');
+export async function textCheck<T = unknown>(
+  text: string,
+  mode?: string,
+  options?: { senderAddress?: string; subject?: string }
+) {
+  return postJsonResilient<T>(
+    '/analyze/text',
+    {
+      text,
+      ...(mode ? { mode } : {}),
+      ...(options?.senderAddress ? { senderAddress: options.senderAddress } : {}),
+      ...(options?.subject ? { subject: options.subject } : {}),
+    },
+    'v1'
+  );
 }
 
 export async function urlCheck<T = unknown>(
@@ -524,110 +537,6 @@ export async function verifyProviderKey(params: {
       reason: extractApiError(err),
     };
   }
-}
-
-export interface DatasetManifestEntry {
-  id: string;
-  name: string;
-  origin: string;
-  type: 'url' | 'email' | 'sms' | 'script';
-  file: string;
-  total: number;
-  phishing: number;
-  benign: number;
-}
-
-export interface DatasetSummary {
-  loaded: boolean;
-  generated_at: string | null;
-  total_records: number;
-  breakdown: {
-    phishing: number;
-    benign: number;
-    by_type: {
-      url: number;
-      email: number;
-      sms: number;
-      script: number;
-    };
-  };
-  datasets: DatasetManifestEntry[];
-}
-
-export interface DatasetRecord {
-  id: string;
-  type: 'url' | 'email' | 'sms' | 'script';
-  content: string;
-  label: 'phishing' | 'benign';
-  split: string;
-  source: string;
-}
-
-export interface DatasetSamplesResponse {
-  total_dataset: number;
-  filtered_total: number;
-  limit: number;
-  offset: number;
-  items: DatasetRecord[];
-}
-
-export interface EvaluationItemResult {
-  id: string;
-  type: 'url' | 'email' | 'sms' | 'script';
-  content: string;
-  ground_truth: 'phishing' | 'benign';
-  predicted: 'phishing' | 'benign';
-  phishing_score: number;
-  correct: boolean;
-  latency_ms: number;
-}
-
-export interface EvaluationReport {
-  type: 'all' | 'url' | 'email' | 'sms' | 'script';
-  split: string;
-  sample_size: number;
-  correct: number;
-  accuracy: number;
-  precision: number;
-  recall: number;
-  f1_score: number;
-  confusion_matrix: {
-    tp: number;
-    fp: number;
-    tn: number;
-    fn: number;
-  };
-  avg_latency_ms: number;
-  total_latency_ms: number;
-  results: EvaluationItemResult[];
-}
-
-export async function getDatasetSummary(): Promise<DatasetSummary> {
-  const res = await multimodalAxios.get<DatasetSummary>('/dataset/summary');
-  return res.data;
-}
-
-export async function getDatasetSamples(params: {
-  type?: string;
-  label?: string;
-  split?: string;
-  q?: string;
-  limit?: number;
-  offset?: number;
-}): Promise<DatasetSamplesResponse> {
-  const res = await multimodalAxios.get<DatasetSamplesResponse>('/dataset/samples', { params });
-  return res.data;
-}
-
-export async function evaluateDataset(params: {
-  type?: string;
-  split?: string;
-  limit?: number;
-}): Promise<EvaluationReport> {
-  const res = await multimodalAxios.post<EvaluationReport>('/dataset/evaluate', params, {
-    timeout: 60_000,
-  });
-  return res.data;
 }
 
 export async function getSystemStatus() {

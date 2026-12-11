@@ -2,6 +2,9 @@ import {
   type AnalyzerResult,
   computeFinalVerdict,
   runAIMailAnalyzer,
+  runHashLookup,
+  runIpReputation,
+  runMailHeaderInspector,
   runTextPatternCheck,
   runUrlReputation,
   runYaraRules,
@@ -301,13 +304,25 @@ export interface LocalMultimodalOutput {
 export async function runLocalMultimodalPipeline(input: {
   mode: DetectionMode;
   text: string;
+  senderAddress?: string;
+  subject?: string;
   imageBuffer?: Buffer | null;
   legitimateDomain?: string;
   legitimateUrl?: string;
 }): Promise<LocalMultimodalOutput> {
   const startedAt = Date.now();
   const mode = input.mode;
-  const trimmedText = input.text.trim();
+  const senderAddress = (input.senderAddress || '').trim();
+  const subject = (input.subject || '').trim();
+  const bodyText = input.text.trim();
+  const trimmedText = [
+    senderAddress ? `From: ${senderAddress}` : '',
+    subject ? `Subject: ${subject}` : '',
+    bodyText,
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .trim();
   const reports: AnalyzerResult[] = [];
 
   let textP: number | null = null;
@@ -415,12 +430,26 @@ export async function runLocalMultimodalPipeline(input: {
   } else {
     if (trimmedText) {
       const textReports = [
-        runAIMailAnalyzer({ body: trimmedText, value: trimmedText }),
-        runTextPatternCheck({ body: trimmedText, value: trimmedText }),
-        runYaraRules({ body: trimmedText, value: trimmedText }),
+        runAIMailAnalyzer({ from: senderAddress, subject, body: bodyText, value: trimmedText }),
+        runTextPatternCheck({ from: senderAddress, subject, body: bodyText, value: trimmedText }),
+        runYaraRules({ from: senderAddress, subject, body: bodyText, value: trimmedText }),
       ];
+      if (senderAddress) {
+        const senderDomain = senderAddress.includes('@')
+          ? senderAddress.split('@').pop()!.replace(/[<> \t]/g, '').toLowerCase()
+          : '';
+        if (senderDomain && senderDomain.includes('.')) {
+          const senderRep = await runUrlReputation({ value: senderDomain });
+          reports.push({
+            ...senderRep,
+            analyzer_title: `Sender domain check (${senderDomain})`,
+          });
+        } else {
+          reports.push(runMailHeaderInspector({ from: senderAddress }));
+        }
+      }
       reports.push(...textReports);
-      textP = analyzerResultsToProbability(textReports);
+      textP = analyzerResultsToProbability(reports);
     }
 
     const isCodeSnippet = /^\s*(function|const|let|var|def|class|import)\b/i.test(trimmedText);
@@ -456,9 +485,63 @@ export async function runLocalMultimodalPipeline(input: {
   let dsHit: DatasetMatch | null = null;
   if (extractedUrl) {
     dsHit = datasetService.lookupUrl(extractedUrl);
+    if (!dsHit) {
+      try {
+        const parsedHost = new URL(
+          /^https?:\/\//i.test(extractedUrl) ? extractedUrl : `https://${extractedUrl}`
+        ).hostname;
+        dsHit = datasetService.lookupIp(parsedHost) || datasetService.lookupDomain(parsedHost);
+      } catch {
+        // ignore URL parse error
+      }
+    }
   }
   if (!dsHit && trimmedText) {
-    dsHit = mode === 'urls' ? datasetService.lookupUrl(trimmedText) : datasetService.lookupText(trimmedText);
+    if (mode === 'urls') {
+      dsHit =
+        datasetService.lookupUrl(trimmedText) ||
+        datasetService.lookupIp(trimmedText) ||
+        datasetService.lookupDomain(trimmedText);
+    } else {
+      dsHit = datasetService.lookupText(trimmedText);
+    }
+  }
+
+  // Also check standalone hashes (MD5, SHA-1, SHA-256) or IPv4 addresses embedded in scanned input
+  if (trimmedText) {
+    const hashTokens = Array.from(
+      new Set(
+        (trimmedText.match(/\b(?:[a-f0-9]{64}|[a-f0-9]{40}|[a-f0-9]{32})\b/gi) || []).map((h) =>
+          h.toLowerCase()
+        )
+      )
+    );
+    for (const h of hashTokens.slice(0, 3)) {
+      const hHit = datasetService.lookupHash(h);
+      if (hHit) {
+        if (!dsHit || hHit.ground_truth === 'phishing') dsHit = hHit;
+        const hashRep = await runHashLookup({ value: h });
+        reports.push(hashRep);
+        if (hHit.ground_truth === 'phishing') {
+          textP = Math.max(textP ?? 0, 0.94);
+        }
+      }
+    }
+
+    const ipTokens = Array.from(
+      new Set(trimmedText.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g) || [])
+    );
+    for (const ip of ipTokens.slice(0, 3)) {
+      const ipHit = datasetService.lookupIp(ip);
+      if (ipHit) {
+        if (!dsHit || ipHit.ground_truth === 'phishing') dsHit = ipHit;
+        const ipRep = await runIpReputation({ value: ip });
+        reports.push(ipRep);
+        if (ipHit.ground_truth === 'phishing') {
+          urlPBin = Math.max(urlPBin ?? 0, 0.93);
+        }
+      }
+    }
   }
 
   // Calibrate signals against exact Kaggle benchmark reference hits before fusion

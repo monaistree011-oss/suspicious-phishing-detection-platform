@@ -16,6 +16,7 @@ import SecurityOutlinedIcon from '@mui/icons-material/SecurityOutlined';
 import RadarOutlinedIcon from '@mui/icons-material/RadarOutlined';
 import StorageOutlinedIcon from '@mui/icons-material/StorageOutlined';
 import ManageSearchOutlinedIcon from '@mui/icons-material/ManageSearchOutlined';
+import InsightsOutlinedIcon from '@mui/icons-material/InsightsOutlined';
 import { motion } from 'framer-motion';
 import {
   Activity,
@@ -260,14 +261,60 @@ export const SecurityDashboardPage: React.FC = () => {
   }, [scopedCases, days]);
 
   const distribution = useMemo(() => {
-    const types = ['MAIL', 'URL', 'FILE', 'IOC', 'IP', 'HASH'] as const;
-    return types.map((type) => {
-      const matching = scopedCases.filter((c) => c.type === type);
+    const getCategory = (c: Submission): string => {
+      const mode = String(c.raw_payload?.mode || '').toLowerCase();
+      const mod = String(c.raw_payload?.module || '').toLowerCase();
+      const aiCat = String(c.ai_classifier?.category || '').toLowerCase();
+      const ch = String(c.channel || '').toLowerCase();
+
+      if (mode === 'sms' || mod === 'sms_security' || aiCat.includes('· sms') || ch === 'sms') {
+        return 'SMS';
+      }
+      if (
+        mode === 'images' ||
+        mode === 'image' ||
+        mode === 'image_check' ||
+        ch === 'ocr' ||
+        aiCat.includes('· images')
+      ) {
+        return 'Screenshot & Image OCR';
+      }
+      if (mode === 'script' || ch === 'script' || aiCat.includes('· script')) {
+        return 'Script Inspection';
+      }
+      if (
+        mode === 'text' ||
+        mode === 'fusion' ||
+        mode === 'chat' ||
+        aiCat.includes('· text') ||
+        aiCat.includes('· fusion') ||
+        aiCat.includes('· chat')
+      ) {
+        return 'Text Analysis';
+      }
+      return c.type;
+    };
+
+    const categories: Array<{ key: string; label: string; uppercase: boolean }> = [
+      { key: 'MAIL', label: 'MAIL', uppercase: true },
+      { key: 'URL', label: 'URL', uppercase: true },
+      { key: 'FILE', label: 'FILE', uppercase: true },
+      { key: 'SMS', label: 'SMS', uppercase: true },
+      { key: 'Text Analysis', label: 'Text Analysis', uppercase: false },
+      { key: 'Script Inspection', label: 'Script Inspection', uppercase: false },
+      { key: 'Screenshot & Image OCR', label: 'Screenshot & Image OCR', uppercase: false },
+      { key: 'IOC', label: 'IOC', uppercase: true },
+      { key: 'IP', label: 'IP', uppercase: true },
+      { key: 'HASH', label: 'HASH', uppercase: true },
+    ];
+
+    return categories.map(({ key, label, uppercase }) => {
+      const matching = scopedCases.filter((c) => getCategory(c) === key);
       const threats = matching.filter(
         (c) => c.verdict === 'DANGEROUS' || c.verdict === 'SUSPICIOUS'
       ).length;
       const pct = scopedCases.length ? Math.round((matching.length / scopedCases.length) * 100) : 0;
-      return { type, count: matching.length, threats, pct };
+      return { type: key, label, uppercase, count: matching.length, threats, pct };
     });
   }, [scopedCases]);
 
@@ -477,6 +524,14 @@ export const SecurityDashboardPage: React.FC = () => {
         >
           Investigation Queue
         </Button>
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<InsightsOutlinedIcon />}
+          onClick={() => navigate('/model-performance')}
+        >
+          Model Performance
+        </Button>
       </Box>
 
       {error && <Alert severity="error">{error}</Alert>}
@@ -623,9 +678,9 @@ export const SecurityDashboardPage: React.FC = () => {
                 <Box sx={{ display: 'grid', gap: 1.25 }}>
                   {distribution.map((item) => (
                     <Box key={item.type}>
-                      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.5 }}>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 0.5 }}>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                          <TypeChip label={item.type} />
+                          <TypeChip label={item.label} uppercase={item.uppercase} />
                           {item.threats > 0 && (
                             <Typography sx={{ fontSize: '11.5px', color: TOKENS.textMuted }}>
                               {item.threats} flagged

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-09T17:07:09.927Z",
+  "generated_at": "2026-12-11T07:35:00.000Z",
   "datasets": [
     {
       "id": "kaggle-phishing-urls",
@@ -40,7 +40,57 @@
       "total": 80,
       "phishing": 40,
       "benign": 40
+    },
+    {
+      "id": "kaggle-ioc-domains",
+      "name": "Kaggle Malicious & Phishing Domains Corpus",
+      "origin": "PhishTank / URLhaus Malicious Domains + Tranco Benign Domains",
+      "type": "domain",
+      "file": "server/data/kaggle_ioc_domains.json",
+      "total": 40,
+      "phishing": 20,
+      "benign": 20
+    },
+    {
+      "id": "kaggle-ioc-ips",
+      "name": "Kaggle Cybersecurity Threat IP Intelligence",
+      "origin": "Kaggle Cyber Threat IP Intelligence & Abuse Corpus",
+      "type": "ip",
+      "file": "server/data/kaggle_ioc_ips.json",
+      "total": 30,
+      "phishing": 15,
+      "benign": 15
+    },
+    {
+      "id": "kaggle-ioc-hashes-md5",
+      "name": "Kaggle Malware & Hash Intelligence (MD5)",
+      "origin": "Kaggle Malware Detection / MalwareBazaar MD5 Corpus",
+      "type": "hash_md5",
+      "file": "server/data/kaggle_ioc_hashes_md5.json",
+      "total": 24,
+      "phishing": 12,
+      "benign": 12
+    },
+    {
+      "id": "kaggle-ioc-hashes-sha1",
+      "name": "Kaggle Malware & Hash Intelligence (SHA-1)",
+      "origin": "Kaggle Malware Detection / MalwareBazaar SHA-1 Corpus",
+      "type": "hash_sha1",
+      "file": "server/data/kaggle_ioc_hashes_sha1.json",
+      "total": 24,
+      "phishing": 12,
+      "benign": 12
+    },
+    {
+      "id": "kaggle-ioc-hashes-sha256",
+      "name": "Kaggle Malware & Hash Intelligence (SHA-256)",
+      "origin": "Kaggle Malware Detection / EMBER SHA-256 Corpus",
+      "type": "hash_sha256",
+      "file": "server/data/kaggle_ioc_hashes_sha256.json",
+      "total": 24,
+      "phishing": 12,
+      "benign": 12
     }
   ],
-  "total_records": 251
+  "total_records": 393
 }

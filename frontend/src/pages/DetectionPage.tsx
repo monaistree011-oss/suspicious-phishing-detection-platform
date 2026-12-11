@@ -49,7 +49,6 @@ import {
   textCheck,
   urlCheck,
 } from '../api/multimodalApi';
-import { DetectionFaqSection } from '../components/DetectionFaqSection';
 import { EngineSettingsDialog } from '../components/EngineSettingsDialog';
 import { SendMatrixIcon } from '../components/SendMatrixIcon';
 import { type PipelineModelMetric, ThreatAnalyticsChart } from '../components/ThreatAnalyticsChart';
@@ -155,8 +154,8 @@ const MODES: { id: Mode; label: string; placeholder: string; title: string; subt
     id: 'emails',
     label: 'Emails',
     title: 'Email Analysis',
-    subtitle: 'Analyze email content, headers, and embedded URLs for phishing and credential lures.',
-    placeholder: 'Paste email subject and body to analyze...',
+    subtitle: 'Analyze sender domain, subject line, body content, and embedded URLs for phishing lures.',
+    placeholder: 'Paste email body or headers to analyze...',
   },
   {
     id: 'urls',
@@ -276,6 +275,8 @@ export const DetectionPage: React.FC = () => {
     images: '',
     chat: '',
   });
+  const [emailSender, setEmailSender] = useState('');
+  const [emailSubject, setEmailSubject] = useState('');
   const [legitimateDomain, setLegitimateDomain] = useState('');
   const [legitimateUrl, setLegitimateUrl] = useState('');
   const [showDomainCompare, setShowDomainCompare] = useState(false);
@@ -366,11 +367,12 @@ export const DetectionPage: React.FC = () => {
       ? ocrEnabled
       : provider.supportsImages &&
         (!provider.visionModels?.length || provider.visionModels.includes(model) || provider.keySource === 'byo');
+  const hasEmailMeta = mode === 'emails' && Boolean(emailSender.trim() || emailSubject.trim());
   const canAnalyze =
     !loading &&
     cooldownSeconds <= 0 &&
     provider.configured &&
-    (needsImage ? Boolean(file) : Boolean(text.trim()) || withImage) &&
+    (needsImage ? Boolean(file) : Boolean(text.trim()) || hasEmailMeta || withImage) &&
     (!withImage || canUseImage);
 
   const loadProviders = async () => {
@@ -470,7 +472,16 @@ export const DetectionPage: React.FC = () => {
             const { data } = await chatMultipart<DetectionResult>(targetText, usePreparedFile);
             setResultsByMode((prev) => ({ ...prev, [targetMode]: data }));
           } else {
-            const { data } = await textCheck<DetectionResult>(targetText, targetMode);
+            const { data } = await textCheck<DetectionResult>(
+              targetText,
+              targetMode,
+              targetMode === 'emails'
+                ? {
+                    senderAddress: emailSender.trim(),
+                    subject: emailSubject.trim(),
+                  }
+                : undefined
+            );
             setResultsByMode((prev) => ({ ...prev, [targetMode]: data }));
           }
           void refreshSubmissions();
@@ -483,6 +494,10 @@ export const DetectionPage: React.FC = () => {
               form.append('model', model);
               form.append('mode', targetMode);
               form.append('query', targetText);
+              if (targetMode === 'emails') {
+                if (emailSender.trim()) form.append('senderAddress', emailSender.trim());
+                if (emailSubject.trim()) form.append('subject', emailSubject.trim());
+              }
               if (legitimateDomain.trim()) form.append('legitimateDomain', legitimateDomain.trim());
               if (legitimateUrl.trim()) form.append('legitimateUrl', legitimateUrl.trim());
               if (usePreparedFile) form.append('file', usePreparedFile);
@@ -510,7 +525,7 @@ export const DetectionPage: React.FC = () => {
         setLoading(false);
       }
     },
-    [legitimateDomain, legitimateUrl, model, providerId, refreshSubmissions]
+    [emailSender, emailSubject, legitimateDomain, legitimateUrl, model, providerId, refreshSubmissions]
   );
 
   // Support prefill + auto-run handoff from Dataset Explorer ("Test in Scanner")
@@ -545,6 +560,10 @@ export const DetectionPage: React.FC = () => {
 
   const clear = () => {
     setInputs((prev) => ({ ...prev, [mode]: '' }));
+    if (mode === 'emails') {
+      setEmailSender('');
+      setEmailSubject('');
+    }
     if (mode === 'urls') {
       setLegitimateDomain('');
       setLegitimateUrl('');
@@ -812,6 +831,36 @@ export const DetectionPage: React.FC = () => {
 
           {mode !== 'images' ? (
             <Box sx={{ display: 'grid', gap: 1.5 }}>
+              {mode === 'emails' && (
+                <Box
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' },
+                    gap: 1.5,
+                  }}
+                >
+                  <TextField
+                    size="small"
+                    fullWidth
+                    label="Sender Address"
+                    placeholder="security@company-support.com"
+                    value={emailSender}
+                    onChange={(e) => setEmailSender(e.target.value)}
+                    onKeyDown={handleInputKeyDown}
+                    inputProps={{ 'aria-label': 'Sender Address' }}
+                  />
+                  <TextField
+                    size="small"
+                    fullWidth
+                    label="Subject"
+                    placeholder="Action Required: Verify your account"
+                    value={emailSubject}
+                    onChange={(e) => setEmailSubject(e.target.value)}
+                    onKeyDown={handleInputKeyDown}
+                    inputProps={{ 'aria-label': 'Email Subject' }}
+                  />
+                </Box>
+              )}
               <Box
                 sx={{
                   display: 'flex',
@@ -879,7 +928,7 @@ export const DetectionPage: React.FC = () => {
                 />
 
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0, alignSelf: 'flex-end', pb: 0.25 }}>
-                  {(text.trim() || file || result) && (
+                  {(text.trim() || hasEmailMeta || file || result) && (
                     <Tooltip title="Clear input & results">
                       <span>
                         <IconButton
@@ -1625,10 +1674,6 @@ export const DetectionPage: React.FC = () => {
           );
         })()}
       </Box>
-
-      <DetectionFaqSection
-        onNavigateDocs={() => navigate('/docs')}
-      />
 
       <EngineSettingsDialog
         open={engineOpen}

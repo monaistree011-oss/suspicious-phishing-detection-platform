@@ -142,3 +142,81 @@ export interface DashboardData {
   };
 }
 
+export type ModelMetricsModality = 'all' | 'url' | 'email' | 'sms' | 'script';
+
+export interface FeatureImportanceItem {
+  feature: string;
+  label: string;
+  importance: number;
+  category: 'URL' | 'NLP' | 'Script' | 'Fusion';
+}
+
+export interface ModalityPerformanceItem {
+  modality: 'url' | 'email' | 'sms' | 'script';
+  label: string;
+  samples: number;
+  accuracy: number;
+  precision: number;
+  recall: number;
+  f1Score: number;
+  avgLatencyMs: number;
+}
+
+export interface ThresholdSweepPoint {
+  threshold: number;
+  accuracy: number;
+  balancedAccuracy: number;
+  precision: number;
+  recall: number;
+  f1Score: number;
+  fpr: number;
+  fnr: number;
+  confusionMatrix: {
+    trueNegative: number;
+    falsePositive: number;
+    falseNegative: number;
+    truePositive: number;
+  };
+}
+
+export interface ModelMetricsPayload {
+  modality: ModelMetricsModality;
+  accuracy: number;
+  balancedAccuracy: number;
+  precision: number;
+  recall: number;
+  f1Score: number;
+  evaluatedSamples: number;
+  avgLatencyMs: number;
+  confusionMatrix: {
+    trueNegative: number;
+    falsePositive: number;
+    falseNegative: number;
+    truePositive: number;
+  };
+  featureImportances: FeatureImportanceItem[];
+  modalityBreakdown: ModalityPerformanceItem[];
+  thresholdSweep?: ThresholdSweepPoint[];
+  model: {
+    algorithm: string;
+    fusionAlpha: number;
+    decisionThreshold: number;
+    featureCount: number;
+    activeAnalyzers: string[];
+    evaluatedAt: string;
+  };
+  training: {
+    policy: string;
+    promoted: boolean;
+    baselineF1: number;
+    candidateMetrics: {
+      accuracy: number;
+      precision: number;
+      recall: number;
+      f1Score: number;
+    };
+    decisionThreshold: number;
+  };
+}
+
+
