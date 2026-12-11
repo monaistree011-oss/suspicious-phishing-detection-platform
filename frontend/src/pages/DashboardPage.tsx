@@ -11,7 +11,6 @@ import {
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import { Line, LineChart, ResponsiveContainer } from 'recharts';
 import { useAuth } from '../context/AuthContext';
-import { MOCK_DASHBOARD } from '../data/mockData';
 import { apiGetDashboard } from '../api/client';
 import { DashboardData } from '../types';
 import { TOKENS } from '../theme';
@@ -22,6 +21,51 @@ const MONTHS = [
   { value: 10, label: 'October' },
   { value: 11, label: 'November' },
 ];
+
+function createEmptyDashboard(month: number, year: number, scope: string): DashboardData {
+  const monthLabel = MONTHS.find((m) => m.value === month)?.label ?? 'October';
+  return {
+    month,
+    year,
+    month_label: monthLabel,
+    scope,
+    has_country: false,
+    reports_total: 0,
+    prev_reports_total: 0,
+    reports_delta: 0,
+    reports_delta_pct: 0,
+    weekly_sparkline: [
+      { week: 'W1', count: 0 },
+      { week: 'W2', count: 0 },
+      { week: 'W3', count: 0 },
+      { week: 'W4', count: 0 },
+    ],
+    dangerous_total: 0,
+    dangerous_pct_of_verdict: 0,
+    prev_dangerous_total: 0,
+    dangerous_delta: 0,
+    dangerous_delta_pct: 0,
+    reporters_total: 0,
+    new_accounts_month: 0,
+    outcomes_total_with_verdict: 0,
+    outcomes: {
+      safe: { count: 0, pct: 0 },
+      inconclusive: { count: 0, pct: 0 },
+      suspicious: { count: 0, pct: 0 },
+      dangerous: { count: 0, pct: 0 },
+      failure: { count: 0, pct: 0 },
+    },
+    in_progress: 0,
+    reported_breakdown: {
+      emails: 0,
+      files: 0,
+      urls: 0,
+      ips: 0,
+      hashes: 0,
+      ioc_groups: 0,
+    },
+  };
+}
 
 export const DashboardPage: React.FC = () => {
   const { user } = useAuth();
@@ -47,45 +91,10 @@ export const DashboardPage: React.FC = () => {
     loadDashboard();
   }, [month, year, scope]);
 
-  const data = useMemo(() => {
-    if (apiData) return apiData;
-    if (month === 9) {
-      return {
-        ...MOCK_DASHBOARD,
-        month: 9,
-        month_label: 'September',
-        reports_total: 205,
-        prev_reports_total: 184,
-        reports_delta: 21,
-        reports_delta_pct: 11,
-        dangerous_total: 31,
-        dangerous_pct_of_verdict: 15,
-        prev_dangerous_total: 26,
-        dangerous_delta: 5,
-        dangerous_delta_pct: 19,
-        reporters_total: 54,
-        new_accounts_month: 6,
-        outcomes_total_with_verdict: 202,
-        outcomes: {
-          safe: { count: 102, pct: 50 },
-          inconclusive: { count: 26, pct: 13 },
-          suspicious: { count: 42, pct: 21 },
-          dangerous: { count: 31, pct: 15 },
-          failure: { count: 1, pct: 1 },
-        },
-        in_progress: 3,
-        reported_breakdown: {
-          emails: 118,
-          files: 25,
-          urls: 41,
-          ips: 10,
-          hashes: 6,
-          ioc_groups: 5,
-        },
-      };
-    }
-    return MOCK_DASHBOARD;
-  }, [apiData, month]);
+  const data = useMemo(
+    () => apiData ?? createEmptyDashboard(month, year, scope),
+    [apiData, month, year, scope]
+  );
 
   const prevMonthName = month === 10 ? 'September' : month === 9 ? 'August' : 'October';
 

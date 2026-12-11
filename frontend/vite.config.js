@@ -17,4 +17,16 @@ export default defineConfig({
       allow: [path.resolve(__dirname, '..')],
     },
   },
+  build: {
+    chunkSizeWarningLimit: 600,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+          'mui-vendor': ['@mui/material', '@mui/icons-material', '@emotion/react', '@emotion/styled'],
+          'charts-vendor': ['recharts'],
+        },
+      },
+    },
+  },
 })

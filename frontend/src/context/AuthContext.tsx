@@ -1,11 +1,17 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { AppConfig, ParsedIndicator, Submission, User } from '../types';
-import { DEFAULT_CONFIG } from '../data/mockData';
+
+const DEFAULT_CONFIG: AppConfig = {
+  org_name: 'Meridian Group',
+  report_address: 'suspicious@meridian.example',
+  app_name: 'Suspicious',
+  version: '2.4.0',
+};
 import {
   api,
   apiAddComment,
   apiCreateIndicatorSubmission,
-  apiGetMe,
+  apiGetSession,
   apiListInvestigation,
   apiListSubmissions,
   apiLoginLocal,
@@ -64,10 +70,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     fetchConfig()
       .then((c) => setConfig(c))
       .catch(() => {});
-    apiGetMe()
+    apiGetSession()
       .then((me) => {
-        setUser(me);
-        localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(me));
+        if (me) {
+          setUser(me);
+          localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(me));
+        } else {
+          setUser(null);
+          localStorage.removeItem(STORAGE_USER_KEY);
+        }
       })
       .catch(() => {
         setUser(null);
@@ -88,15 +99,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => api.interceptors.response.eject(id);
   }, []);
 
-  const refreshSubmissions = useCallback(async () => {
-    try {
-      const rows = await apiListSubmissions(50);
-      setSubmissions(rows);
-    } catch {
-      // Keep the last successfully loaded data if the request fails.
-    }
-  }, []);
-
   const refreshInvestigation = useCallback(async () => {
     try {
       const rows = await apiListInvestigation(50);
@@ -105,6 +107,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Keep the last successfully loaded data if the request fails.
     }
   }, []);
+
+  const refreshSubmissions = useCallback(async () => {
+    try {
+      const rows = await apiListSubmissions(50);
+      setSubmissions(rows);
+      if (user?.is_cert) {
+        void refreshInvestigation();
+      }
+    } catch {
+      // Keep the last successfully loaded data if the request fails.
+    }
+  }, [user?.is_cert, refreshInvestigation]);
 
   useEffect(() => {
     if (user) {

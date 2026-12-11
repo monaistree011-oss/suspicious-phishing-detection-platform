@@ -1,0 +1,46 @@
+{
+  "generated_at": "2026-12-09T17:07:09.927Z",
+  "datasets": [
+    {
+      "id": "kaggle-phishing-urls",
+      "name": "Kaggle Phishing Site URLs",
+      "origin": "shawhin/phishing-site-classification (Tarun Tiwari Phishing Site URLs)",
+      "type": "url",
+      "file": "server/data/kaggle_phishing_urls.json",
+      "total": 100,
+      "phishing": 50,
+      "benign": 50
+    },
+    {
+      "id": "kaggle-phishing-emails",
+      "name": "Kaggle Phishing Email Dataset",
+      "origin": "zefang-liu/phishing-email-dataset (Phishing_Email.csv)",
+      "type": "email",
+      "file": "server/data/kaggle_phishing_emails.json",
+      "total": 12,
+      "phishing": 6,
+      "benign": 6
+    },
+    {
+      "id": "kaggle-sms-spam",
+      "name": "Kaggle / UCI SMS Spam & Smishing Collection",
+      "origin": "ucirvine/sms_spam (UCI / Kaggle SMS Spam Collection)",
+      "type": "sms",
+      "file": "server/data/kaggle_phishing_sms.json",
+      "total": 59,
+      "phishing": 29,
+      "benign": 30
+    },
+    {
+      "id": "kaggle-phishing-scripts",
+      "name": "Kaggle XSS & Malicious Script Dataset",
+      "origin": "AmirAliGharesoufloo/XSS (XSS_dataset.csv) + das-lab/mpsd (PowerShell)",
+      "type": "script",
+      "file": "server/data/kaggle_phishing_scripts.json",
+      "total": 80,
+      "phishing": 40,
+      "benign": 40
+    }
+  ],
+  "total_records": 251
+}

@@ -1,7 +1,6 @@
 import axios from 'axios';
 import {
   AppConfig,
-  CampaignsData,
   DashboardData,
   Submission,
   SubmissionStatus,
@@ -75,6 +74,11 @@ export async function apiLoginLocal(username: string, password: string): Promise
 export async function apiLogout(): Promise<void> {
   setStoredAuthToken(null);
   await api.post('/auth/logout');
+}
+
+export async function apiGetSession(): Promise<User | null> {
+  const { data } = await api.get<{ authenticated: boolean; user: User | null }>('/auth/session');
+  return data.authenticated ? data.user : null;
 }
 
 export async function apiGetMe(): Promise<User> {
@@ -155,7 +159,59 @@ export async function apiGetDashboard(
   return data;
 }
 
-export async function apiGetCampaigns(period = 15): Promise<CampaignsData> {
-  const { data } = await api.get('/campaigns', { params: { period } });
+export interface ScanModuleResult {
+  url: string;
+  input?: string;
+  module:
+    | 'file_security'
+    | 'email_security'
+    | 'credential_security'
+    | 'sms_security'
+    | 'transfer_security'
+    | 'web_security'
+    | string;
+  prediction: 'Safe' | 'Suspicious' | 'Dangerous' | string;
+  risk_score: number;
+  overall_prediction?: string;
+  overall_risk_score?: number;
+  confidence?: number;
+  threat_level?: string;
+  layer1?: Record<string, unknown>;
+  layer3?: {
+    threat_type?: string;
+    severity?: string;
+    explanations?: string[];
+  };
+  fileSecurity?: Record<string, unknown>;
+  emailSecurity?: Record<string, unknown>;
+  scan?: {
+    id: number;
+    verdict: Verdict;
+    status: SubmissionStatus;
+    type: string;
+    artifact_display: string;
+    date: string;
+  };
+}
+
+export async function apiScanFile(params: {
+  file: File;
+  pageUrl?: string;
+  destination?: string;
+  direction?: string;
+  context?: string;
+}): Promise<ScanModuleResult> {
+  const formData = new FormData();
+  formData.append('file', params.file);
+  formData.append('pageUrl', params.pageUrl || '');
+  formData.append('destination', params.destination || '');
+  formData.append('direction', params.direction || 'upload');
+  if (params.context?.trim()) {
+    formData.append('context', params.context.trim());
+  }
+  const { data } = await api.post<ScanModuleResult>('/scan/file', formData, {
+    timeout: 60000,
+  });
   return data;
 }
+

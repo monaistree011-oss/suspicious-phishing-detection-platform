@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Tab, Tabs, Typography } from '@mui/material';
 import StorageOutlinedIcon from '@mui/icons-material/StorageOutlined';
-import { IOCStats } from '../components/ioc/IOCStats';
 import { IOCChecker } from '../components/ioc/IOCChecker';
 import { IOCBulkChecker } from '../components/ioc/IOCBulkChecker';
 import { IOCSearch } from '../components/ioc/IOCSearch';
@@ -61,8 +60,6 @@ export const IOCManagementPage: React.FC = () => {
           </Typography>
         </Box>
       </Box>
-
-      <IOCStats key={refreshKey} />
 
       <Box>
         <Tabs

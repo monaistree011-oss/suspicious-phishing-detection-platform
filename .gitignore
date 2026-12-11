@@ -7,23 +7,10 @@
 *.sqlite*
 *.log
 
-# Installed dependencies, generated models and build output
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.venv/
-venv/
-# Build output & AI Studio internal/uploaded directories
+# Build output & AI Studio internal directories
 node_modules/
 dist/
 frontend/dist/
 .aistudio/
 public/assets/aistudio/
-/backend/models/ph5/
-/tools/python311/
-
-# Local editor settings and separate reference projects
-/.vscode/
-/ph5-repair-checkout/
-/backend/Suspicious/
-/frontend/Analyzers/
+.vscode/

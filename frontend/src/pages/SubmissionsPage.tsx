@@ -279,12 +279,12 @@ export const SubmissionsPage: React.FC = () => {
           className="glass-card"
           sx={{ overflowX: 'auto' }}
         >
-          <Box sx={{ minWidth: 820 }}>
+          <Box sx={{ minWidth: 900 }}>
             {/* Header */}
             <Box
               sx={{
                 display: 'grid',
-                gridTemplateColumns: '105px 150px 115px 1fr 125px 88px 95px',
+                gridTemplateColumns: '105px 145px 92px 110px 1fr 125px 86px 95px',
                 px: 2.5,
                 py: 1.5,
                 borderBottom: `1px solid ${TOKENS.glassBorder}`,
@@ -297,6 +297,9 @@ export const SubmissionsPage: React.FC = () => {
               </Typography>
               <Typography sx={{ fontSize: '11px', fontWeight: 700, color: TOKENS.textMuted, letterSpacing: '0.05em' }}>
                 RESULT
+              </Typography>
+              <Typography sx={{ fontSize: '11px', fontWeight: 700, color: TOKENS.textMuted, letterSpacing: '0.05em' }}>
+                SCORE
               </Typography>
               <Typography sx={{ fontSize: '11px', fontWeight: 700, color: TOKENS.textMuted, letterSpacing: '0.05em' }}>
                 STATUS
@@ -333,50 +336,74 @@ export const SubmissionsPage: React.FC = () => {
                 </Typography>
               </Box>
             ) : (
-              filtered.map((item) => (
-                <Box
-                  key={item.id}
-                  onClick={() => setSelectedCase(item)}
-                  sx={{
-                    display: 'grid',
-                    gridTemplateColumns: '105px 150px 115px 1fr 125px 88px 95px',
-                    px: 2.5,
-                    py: 1.65,
-                    borderBottom: `1px solid ${TOKENS.divider}`,
-                    cursor: 'pointer',
-                    '&:last-child': { borderBottom: 'none' },
-                    '&:hover': { backgroundColor: TOKENS.rowHover },
-                  }}
-                >
-                  <CaseIdChip id={item.id} onOpen={() => setSelectedCase(item)} />
-                  <Box>
-                    <VerdictPill verdict={item.verdict} />
-                  </Box>
-                  <Box>
-                    <StatusPill status={item.status} />
-                  </Box>
-                  <Typography
+              filtered.map((item) => {
+                const scoreValue = Number(item.score ?? 0);
+                const scoreColor =
+                  item.verdict === 'DANGEROUS' || scoreValue >= 7
+                    ? TOKENS.verdict.DANGEROUS.color
+                    : item.verdict === 'SUSPICIOUS' || scoreValue >= 4
+                      ? TOKENS.verdict.SUSPICIOUS.color
+                      : item.verdict === 'SAFE'
+                        ? TOKENS.verdict.SAFE.color
+                        : TOKENS.textMuted;
+
+                return (
+                  <Box
+                    key={item.id}
+                    onClick={() => setSelectedCase(item)}
                     sx={{
-                      fontSize: '13.5px',
-                      color: TOKENS.textPrimary,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
+                      display: 'grid',
+                      gridTemplateColumns: '105px 145px 92px 110px 1fr 125px 86px 95px',
+                      alignItems: 'center',
+                      gap: 1.5,
+                      px: 2.5,
+                      py: 1.65,
+                      borderBottom: `1px solid ${TOKENS.divider}`,
+                      cursor: 'pointer',
+                      '&:last-child': { borderBottom: 'none' },
+                      '&:hover': { backgroundColor: TOKENS.rowHover },
                     }}
                   >
-                    {item.artifact_display}
-                  </Typography>
-                  <Typography sx={{ fontSize: '13px', color: TOKENS.textMuted }}>
-                    {formatCaseDate(item.date)}
-                  </Typography>
-                  <Box>
-                    <TypeChip label={item.type} />
+                    <CaseIdChip id={item.id} onOpen={() => setSelectedCase(item)} />
+                    <Box>
+                      <VerdictPill verdict={item.verdict} />
+                    </Box>
+                    <Typography
+                      sx={{
+                        fontSize: '13px',
+                        fontWeight: 700,
+                        color: scoreColor,
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      {scoreValue.toFixed(1)}/10
+                    </Typography>
+                    <Box>
+                      <StatusPill status={item.status} />
+                    </Box>
+                    <Typography
+                      sx={{
+                        fontSize: '13.5px',
+                        color: TOKENS.textPrimary,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {item.artifact_display}
+                    </Typography>
+                    <Typography sx={{ fontSize: '13px', color: TOKENS.textMuted }}>
+                      {formatCaseDate(item.date)}
+                    </Typography>
+                    <Box>
+                      <TypeChip label={item.type} />
+                    </Box>
+                    <Box>
+                      {item.channel && <TypeChip label={item.channel} uppercase={false} />}
+                    </Box>
                   </Box>
-                  <Box>
-                    {item.channel && <TypeChip label={item.channel} uppercase={false} />}
-                  </Box>
-                </Box>
-              ))
+                );
+              })
             )}
           </Box>
         </Box>

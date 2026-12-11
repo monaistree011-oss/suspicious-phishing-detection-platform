@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url';
 import cookieParser from 'cookie-parser';
 import express from 'express';
 import { settings } from './server/config.ts';
+import { errorMiddleware } from './server/errors.ts';
+import { createRateLimiter, securityHeadersMiddleware } from './server/rateLimit.ts';
 import { authRouter } from './server/routes/auth.ts';
-import { campaignsRouter } from './server/routes/campaigns.ts';
 import { dashboardRouter } from './server/routes/dashboard.ts';
 import { detectionRouter } from './server/routes/detection.ts';
 import { investigationRouter } from './server/routes/investigation.ts';
@@ -14,6 +15,10 @@ import { iocsRouter } from './server/routes/iocs.ts';
 import { monitoringRouter } from './server/routes/monitoring.ts';
 import { multimodalRouter } from './server/routes/multimodal.ts';
 import { submissionsRouter } from './server/routes/submissions.ts';
+import { llmVerifyRouter } from './server/routes/llmVerify.ts';
+import { byoLlmRouter } from './server/routes/byoLlm.ts';
+import { v1MultimodalRouter } from './server/routes/v1Multimodal.ts';
+import { fileScanRouter } from './server/routes/fileScan.ts';
 import { initMonitoringSocket } from './server/services/monitoring.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -25,7 +30,9 @@ async function startServer() {
   const httpServer = http.createServer(app);
   initMonitoringSocket(httpServer);
   app.set('trust proxy', 1);
+  app.use(securityHeadersMiddleware);
   app.use(express.json({ limit: '2mb' }));
+  app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());
 
   // Health & public config endpoints
@@ -71,7 +78,6 @@ async function startServer() {
         'GET /api/investigation',
         'PATCH /api/investigation/:id',
         'GET /api/dashboard',
-        'GET /api/campaigns',
         'GET /api/iocs',
         'GET /api/iocs/stats',
         'POST /api/iocs',
@@ -86,8 +92,32 @@ async function startServer() {
         'POST /api/detection/analyze',
         'GET /api/multimodal/providers',
         'POST /api/multimodal/analyze',
+        'GET /api/status',
+        'POST /api/text_check',
+        'POST /api/url_check',
+        'POST /api/image_check',
+        'POST /api/chat_multipart',
+        'POST /api/chat',
+        'POST /api/fusion',
+        'GET /api/v1/health',
+        'GET /api/v1/status',
+        'POST /api/v1/analyze/text',
+        'POST /api/v1/analyze/url',
+        'POST /api/v1/analyze/image',
+        'POST /api/v1/analyze/multimodal',
+        'POST /api/v1/chat',
+        'GET /api/v1/dataset/summary',
+        'GET /api/v1/dataset/samples',
+        'POST /api/v1/dataset/evaluate',
         'GET /api/v1/monitoring/events',
         'POST /api/v1/monitoring/probe',
+        'POST /api/scan/file',
+        'POST /api/analyze-file',
+        'GET /api/llm/config',
+        'PUT /api/llm/config',
+        'DELETE /api/llm/config',
+        'POST /api/llm/models',
+        'POST /api/llm/test',
       ],
     });
   });
@@ -97,15 +127,21 @@ async function startServer() {
   app.use(submissionsRouter);
   app.use(investigationRouter);
   app.use(dashboardRouter);
-  app.use(campaignsRouter);
   app.use(iocsRouter);
   app.use(detectionRouter);
+  app.use(fileScanRouter);
+  app.use(byoLlmRouter);
   app.use(multimodalRouter);
+  app.use('/api/v1', createRateLimiter());
+  app.use('/api/v1/llm', llmVerifyRouter);
+  app.use(v1MultimodalRouter);
   app.use(monitoringRouter);
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ detail: 'API route not found' });
   });
+
+  app.use(errorMiddleware);
 
   const isProd = process.env.NODE_ENV === 'production';
 
@@ -156,7 +192,18 @@ async function startServer() {
   httpServer.listen(PORT, HOST, () => {
     console.log(`Server running on http://${HOST}:${PORT}`);
   });
+  httpServer.keepAliveTimeout = 65_000;
+  httpServer.headersTimeout = 66_000;
+  httpServer.requestTimeout = 180_000;
 }
+
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception in server (kept alive):', err instanceof Error ? err.message : err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled rejection in server:', reason instanceof Error ? reason.message : reason);
+});
 
 startServer().catch((err) => {
   console.error('Failed to start server:', err);

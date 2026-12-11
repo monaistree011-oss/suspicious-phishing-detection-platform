@@ -3,6 +3,7 @@ import {
   COOKIE_NAME,
   createAccessToken,
   getCurrentUser,
+  resolveRequestUser,
   serializeUser,
   verifyPassword,
   type AuthedRequest,
@@ -80,6 +81,15 @@ authRouter.post('/api/auth/sso', (req: AuthedRequest, res) => {
 authRouter.post('/api/auth/logout', (req: AuthedRequest, res) => {
   res.clearCookie(COOKIE_NAME, cookieOptions(req));
   res.json({ ok: true });
+});
+
+authRouter.get('/api/auth/session', (req: AuthedRequest, res) => {
+  const user = resolveRequestUser(req);
+  if (!user) {
+    res.json({ authenticated: false, user: null });
+    return;
+  }
+  res.json({ authenticated: true, user: serializeUser(user) });
 });
 
 authRouter.get('/api/me', getCurrentUser, (req: AuthedRequest, res) => {

@@ -443,9 +443,166 @@ export async function runHashLookup(artifact: Record<string, unknown>): Promise<
   };
 }
 
-const BRANDS = ['meridian', 'microsoft', 'office365', 'okta', 'paypal', 'dhl', 'fedex', 'google'];
-const LURE_WORDS = ['payroll', 'sso', 'verify', 'login', 'signin', 'update', 'invoice', 'urgent', 'reset'];
-const SUSPICIOUS_TLDS = ['.tk', '.ml', '.ga', '.cf', '.gq', '.xyz', '.top', '.click', '.work'];
+const BRANDS = [
+  'meridian',
+  'microsoft',
+  'office365',
+  'okta',
+  'paypal',
+  'dhl',
+  'fedex',
+  'usps',
+  'irs',
+  'google',
+  'apple',
+  'chase',
+  'wellsfargo',
+  'bankofamerica',
+  'citibank',
+  'hsbc',
+  'binance',
+  'coinbase',
+  'metamask',
+  'amazon',
+  'netflix',
+  'facebook',
+  'instagram',
+  'dropbox',
+  'github',
+  'steam',
+  'discord',
+  'roblox',
+];
+const OFFICIAL_DOMAIN_MAP: Record<string, string[]> = {
+  paypal: ['paypal.com', 'paypal.me'],
+  apple: ['apple.com', 'icloud.com'],
+  microsoft: ['microsoft.com', 'microsoftonline.com', 'office.com', 'live.com', 'outlook.com'],
+  google: ['google.com', 'googleapis.com', 'gstatic.com', 'youtube.com', 'youtu.be', 'gmail.com'],
+  amazon: ['amazon.com', 'amzn.to', 'aws.amazon.com'],
+  netflix: ['netflix.com'],
+  facebook: ['facebook.com', 'fb.com'],
+  instagram: ['instagram.com'],
+  chase: ['chase.com'],
+  wellsfargo: ['wellsfargo.com'],
+  bankofamerica: ['bankofamerica.com'],
+  citibank: ['citibank.com', 'citi.com'],
+  hsbc: ['hsbc.com'],
+  binance: ['binance.com'],
+  coinbase: ['coinbase.com'],
+  metamask: ['metamask.io'],
+  dhl: ['dhl.com'],
+  fedex: ['fedex.com'],
+  usps: ['usps.com'],
+  irs: ['irs.gov'],
+  steam: ['steampowered.com', 'steamcommunity.com'],
+  discord: ['discord.com', 'discord.gg'],
+  roblox: ['roblox.com'],
+  dropbox: ['dropbox.com'],
+  github: ['github.com', 'githubusercontent.com'],
+  okta: ['okta.com'],
+  meridian: ['meridian.example'],
+};
+const HOMOGLYPH_BRAND_PATTERNS: Array<[RegExp, string]> = [
+  [/paypa[1l]/i, 'paypal'],
+  [/micr[o0]s[o0]ft/i, 'microsoft'],
+  [/g[o0]{2}g[1l]e/i, 'google'],
+  [/amaz[o0]n/i, 'amazon'],
+  [/app[1l]e/i, 'apple'],
+  [/faceb[o0]{2}k/i, 'facebook'],
+];
+const SHARED_HOSTING_PLATFORMS = new Set([
+  'vercel.app',
+  'netlify.app',
+  'github.io',
+  'pages.dev',
+  'herokuapp.com',
+  'firebaseapp.com',
+  'web.app',
+  'blogspot.com',
+  'weebly.com',
+  'wixsite.com',
+  '000webhostapp.com',
+  'duckdns.org',
+  'ngrok.io',
+  'glitch.me',
+  'replit.app',
+  'amazonaws.com',
+  'googleapis.com',
+]);
+const LURE_WORDS = [
+  'payroll',
+  'sso',
+  'verify',
+  'verification',
+  'login',
+  'signin',
+  'update',
+  'invoice',
+  'urgent',
+  'reset',
+  'unlock',
+  'confirm',
+  'billing',
+  'security',
+  'refund',
+  'ssn',
+  'token',
+  'suspend',
+  'suspended',
+  'account',
+  'payment',
+  'harvest',
+  'wallet',
+  'webscr',
+  'credential',
+  'airdrop',
+  'redeliver',
+];
+const SUSPICIOUS_TLDS = [
+  '.tk',
+  '.ml',
+  '.ga',
+  '.cf',
+  '.gq',
+  '.xyz',
+  '.top',
+  '.click',
+  '.work',
+  '.buzz',
+  '.pw',
+  '.support',
+  '.rest',
+  '.icu',
+  '.cam',
+  '.cfd',
+  '.sbs',
+  '.info',
+];
+
+function extractApexDomain(bareHost: string): string {
+  const parts = bareHost.split('.').filter(Boolean);
+  if (parts.length <= 2) return bareHost;
+  const multiPartSecondLevel = new Set([
+    'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'com.au', 'net.au', 'org.au',
+    'co.in', 'net.in', 'org.in', 'co.jp', 'ne.jp', 'com.br', 'com.mx',
+    'co.kr', 'co.za', 'com.sg', 'com.tr', 'com.cn',
+  ]);
+  const lastTwo = parts.slice(-2).join('.');
+  if (multiPartSecondLevel.has(lastTwo) && parts.length >= 3) {
+    return parts.slice(-3).join('.');
+  }
+  return lastTwo;
+}
+
+function normalizeHomoglyphs(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/0/g, 'o')
+    .replace(/1/g, 'l')
+    .replace(/3/g, 'e')
+    .replace(/5/g, 's')
+    .replace(/@/g, 'a');
+}
 
 async function queryVirusTotalStats(endpoint: string): Promise<{
   status: 'checked' | 'not_found' | 'not_configured' | 'error';
@@ -483,50 +640,111 @@ async function queryVirusTotalStats(endpoint: string): Promise<{
   }
 }
 
-export async function runUrlReputation(artifact: Record<string, unknown>): Promise<AnalyzerResult> {
+export async function runUrlReputation(
+  artifact: Record<string, unknown>,
+  options: { skipExternalLookups?: boolean } = {}
+): Promise<AnalyzerResult> {
   const url = String(artifact.value ?? '').trim();
   const hasScheme = /^https?:\/\//i.test(url);
   let host = url.toLowerCase();
+  let pathName = '/';
+  let pathAndQuery = '';
   let normalizedUrl = hasScheme ? url : `https://${url}`;
   try {
     const parsed = new URL(normalizedUrl);
     host = (parsed.hostname || url).toLowerCase();
+    pathName = parsed.pathname || '/';
+    pathAndQuery = `${parsed.pathname}${parsed.search}`.toLowerCase();
     normalizedUrl = parsed.toString();
   } catch {
-    // keep raw lowercased url
+    pathAndQuery = url.toLowerCase();
   }
+
+  const bareHost = host.replace(/^www\./, '');
+  const apexHost = extractApexDomain(bareHost);
+  const isSharedPlatform = SHARED_HOSTING_PLATFORMS.has(apexHost);
+  const tenantHost =
+    isSharedPlatform && bareHost.endsWith(`.${apexHost}`)
+      ? bareHost.slice(0, -(apexHost.length + 1))
+      : bareHost;
 
   let bestBrand = '';
   let bestSim = 0;
-  const hostBase = host.split('.')[0];
-  for (const brand of BRANDS) {
-    if (
-      host.includes(brand) &&
-      host !== `${brand}.example` &&
-      host !== `${brand}.com` &&
-      !host.endsWith(`.${brand}.com`)
-    ) {
-      const sim = Math.max(sequenceSimilarity(hostBase, brand), 0.88);
-      if (sim > bestSim) {
-        bestSim = sim;
-        bestBrand = brand;
+  const normalizedHost = normalizeHomoglyphs(tenantHost);
+  const hostBase = normalizedHost.split('.')[0];
+  let isOfficialHost = false;
+
+  for (const [brand, domains] of Object.entries(OFFICIAL_DOMAIN_MAP)) {
+    if (domains.some((d) => bareHost === d || bareHost.endsWith(`.${d}`))) {
+      isOfficialHost = true;
+      break;
+    }
+  }
+
+  if (!isOfficialHost) {
+    for (const brand of BRANDS) {
+      if (tenantHost.includes(brand) || normalizedHost.includes(brand)) {
+        const sim = Math.max(sequenceSimilarity(hostBase, brand), 0.9);
+        if (sim > bestSim) {
+          bestSim = sim;
+          bestBrand = brand;
+        }
+      }
+    }
+    if (bestSim === 0) {
+      for (const [re, brand] of HOMOGLYPH_BRAND_PATTERNS) {
+        if (re.test(tenantHost)) {
+          bestSim = 0.94;
+          bestBrand = brand;
+          break;
+        }
       }
     }
   }
 
-  const lureHits = LURE_WORDS.filter((w) => url.toLowerCase().includes(w));
-  const hasBadTld = SUSPICIOUS_TLDS.some((tld) => host.endsWith(tld));
-
-  let vt = await queryVirusTotalStats(
-    hasScheme || url.includes('/')
-      ? `https://www.virustotal.com/api/v3/urls/${Buffer.from(normalizedUrl).toString('base64url')}`
-      : `https://www.virustotal.com/api/v3/domains/${encodeURIComponent(host)}`
-  );
-  if (vt.status === 'not_found' && (hasScheme || url.includes('/')) && host) {
-    const domainVt = await queryVirusTotalStats(
-      `https://www.virustotal.com/api/v3/domains/${encodeURIComponent(host)}`
+  const isIpHost = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(bareHost) || bareHost.startsWith('[');
+  const hasPunycode = bareHost.includes('xn--');
+  const hasAtCredential = url.includes('@');
+  const hasMalwareExt = /\.(exe|apk|scr|bat|cmd|msi|vbs|ps1|dll)(\?|$)/i.test(pathName);
+  const isDocOrArticlePath =
+    /\/(questions|docs|documentation|wiki|blog|blogs|articles?|help|manual|guide|tutorials?|issues|pull|discussions|pypi|packages?|library|api|reference|products)\b/i.test(
+      pathName
     );
-    if (domainVt.status === 'checked') vt = domainVt;
+  const hasExplicitCredentialPath =
+    !isOfficialHost &&
+    !isDocOrArticlePath &&
+    (/(\/|\b)(login\.php|signin\.php|verify\.php|wp-admin|wp-content\/themes|wp-includes|webscr|cmd=|_signin|securelogin|verify[-_]?(account|identity|user)|update[-_]?(billing|payment|account)|confirm[-_]?(account|identity|login)|wallet[-_]?connect|reset[-_]?password|suspended|account[-_]?locked)(\b|\/|$)/i.test(
+      pathAndQuery
+    ) ||
+      /[?&][^=]*=?https?:\/\//i.test(pathAndQuery));
+  const hasCompromisedPhpLure =
+    !isOfficialHost &&
+    !isDocOrArticlePath &&
+    /\.php(\?|$)/i.test(pathName) &&
+    (bareHost.split('.').length >= 3 ||
+      bareHost.endsWith('.biz') ||
+      /[a-z0-9]{8,}\.php/i.test(pathName) ||
+      pathAndQuery.includes('?'));
+  const lureHits = isDocOrArticlePath
+    ? []
+    : LURE_WORDS.filter((w) => `${tenantHost}${pathAndQuery}`.includes(w));
+  const hasBadTld = SUSPICIOUS_TLDS.some((tld) => bareHost.endsWith(tld));
+  const excessiveSubdomains =
+    !isOfficialHost && bareHost.split('.').length >= 4 && (lureHits.length >= 1 || hasBadTld || !isSharedPlatform);
+
+  let vt: Awaited<ReturnType<typeof queryVirusTotalStats>> = { status: 'not_configured' };
+  if (!options.skipExternalLookups) {
+    vt = await queryVirusTotalStats(
+      hasScheme || url.includes('/')
+        ? `https://www.virustotal.com/api/v3/urls/${Buffer.from(normalizedUrl).toString('base64url')}`
+        : `https://www.virustotal.com/api/v3/domains/${encodeURIComponent(host)}`
+    );
+    if (vt.status === 'not_found' && (hasScheme || url.includes('/')) && host) {
+      const domainVt = await queryVirusTotalStats(
+        `https://www.virustotal.com/api/v3/domains/${encodeURIComponent(host)}`
+      );
+      if (domainVt.status === 'checked') vt = domainVt;
+    }
   }
 
   if (vt.status === 'checked') {
@@ -534,6 +752,32 @@ export async function runUrlReputation(artifact: Record<string, unknown>): Promi
     const susp = vt.suspicious ?? 0;
     const harmless = vt.harmless ?? 0;
     const undetected = vt.undetected ?? 0;
+    if (isOfficialHost && mal <= 1 && susp === 0 && harmless >= 20) {
+      return {
+        analyzer_name: 'UrlReputation',
+        analyzer_title: 'URL reputation',
+        tier: 1,
+        verdict: 'clean',
+        risk_label: 'No detections',
+        counted: true,
+        status: 'SUCCESS',
+        confidence: 0,
+        note:
+          mal === 0
+            ? `Verified official domain (${host}); VirusTotal reported ${harmless} harmless results.`
+            : `Verified official domain (${host}); VirusTotal reported ${harmless} harmless results and ${mal} isolated false-positive engine.`,
+        evidence: {
+          host,
+          source: 'virustotal+official_domain',
+          virustotal_status: 'checked',
+          malicious: mal,
+          suspicious: susp,
+          harmless,
+          undetected,
+          lure_keywords: lureHits,
+        },
+      };
+    }
     if (mal > 0 || susp > 0) {
       const isMalicious = mal >= 3;
       return {
@@ -558,7 +802,7 @@ export async function runUrlReputation(artifact: Record<string, unknown>): Promi
         },
       };
     }
-    if ((bestSim >= 0.85 && lureHits.length >= 2) || host.includes('payroll-update') || bestSim >= 0.8 || hasBadTld || lureHits.length >= 2) {
+    if (!isOfficialHost && ((bestSim >= 0.85 && lureHits.length >= 2) || host.includes('payroll-update') || bestSim >= 0.8 || hasBadTld || lureHits.length >= 2)) {
       return {
         analyzer_name: 'UrlReputation',
         analyzer_title: 'URL reputation',
@@ -605,22 +849,52 @@ export async function runUrlReputation(artifact: Record<string, unknown>): Promi
     }
   }
 
-  if ((bestSim >= 0.85 && lureHits.length >= 2) || host.includes('payroll-update')) {
+  if (
+    isIpHost ||
+    hasMalwareExt ||
+    hasAtCredential ||
+    hasPunycode ||
+    (bestSim >= 0.8 && (lureHits.length >= 1 || hasBadTld || hasExplicitCredentialPath)) ||
+    (hasBadTld && lureHits.length >= 1) ||
+    hasExplicitCredentialPath
+  ) {
     return {
       analyzer_name: 'UrlReputation',
       analyzer_title: 'URL reputation',
       tier: 1,
-      verdict: 'suspicious',
-      risk_label: 'Needs attention',
+      verdict: 'malicious',
+      risk_label: 'High risk',
       counted: true,
       status: 'SUCCESS',
-      confidence: 60,
-      note: 'Possible look-alike and credential-lure pattern; registration was not checked',
-      evidence: { host, lookalike_of: bestBrand || 'meridian', lure_keywords: lureHits, virustotal_status: vt.status },
+      confidence: 89,
+      note: isIpHost
+        ? `Raw IP-hosted URL (${host}) combined with credential/action paths`
+        : hasMalwareExt
+          ? `Direct executable payload URL detected on ${host}`
+          : hasAtCredential || hasPunycode
+            ? `Deceptive '@' credential or punycode homograph URL (${host})`
+            : `High-confidence credential-harvesting or brand-spoofing URL (${bestBrand || host})`,
+      evidence: {
+        host,
+        lookalike_of: bestBrand || undefined,
+        is_ip_host: isIpHost,
+        has_punycode: hasPunycode,
+        has_malware_ext: hasMalwareExt,
+        lure_keywords: lureHits,
+        virustotal_status: vt.status,
+      },
     };
   }
 
-  if (bestSim >= 0.8 || hasBadTld || lureHits.length >= 2) {
+  if (
+    !isOfficialHost &&
+    (bestSim >= 0.8 ||
+      hasBadTld ||
+      hasCompromisedPhpLure ||
+      excessiveSubdomains ||
+      lureHits.length >= 2 ||
+      (isSharedPlatform && lureHits.length >= 1))
+  ) {
     return {
       analyzer_name: 'UrlReputation',
       analyzer_title: 'URL reputation',
@@ -629,9 +903,30 @@ export async function runUrlReputation(artifact: Record<string, unknown>): Promi
       risk_label: 'Needs attention',
       counted: true,
       status: 'SUCCESS',
-      confidence: 82,
-      note: `Look-alike or credential-lure URL pattern (${lureHits.join(', ') || host})`,
-      evidence: { host, lure_keywords: lureHits, virustotal_status: vt.status },
+      confidence: 80,
+      note: `Look-alike, risky TLD, or credential-lure URL pattern (${lureHits.join(', ') || host})`,
+      evidence: {
+        host,
+        lookalike_of: bestBrand || undefined,
+        lure_keywords: lureHits,
+        has_bad_tld: hasBadTld,
+        virustotal_status: vt.status,
+      },
+    };
+  }
+
+  if (isOfficialHost) {
+    return {
+      analyzer_name: 'UrlReputation',
+      analyzer_title: 'URL reputation',
+      tier: 1,
+      verdict: 'clean',
+      risk_label: 'No detections',
+      counted: true,
+      status: 'SUCCESS',
+      confidence: 0,
+      note: `Verified official domain (${host}); no lexical or spoofing indicators detected.`,
+      evidence: { host, source: 'official_domain', virustotal_status: vt.status },
     };
   }
 
@@ -643,7 +938,7 @@ export async function runUrlReputation(artifact: Record<string, unknown>): Promi
     risk_label: 'Unknown',
     counted: true,
     status: 'SUCCESS',
-    confidence: 30,
+    confidence: 25,
     note:
       vt.status === 'not_found'
         ? 'No heuristic alerts; VirusTotal has no report for this URL.'
@@ -894,19 +1189,71 @@ export function runMailHeaderInspector(artifact: Record<string, unknown>): Analy
 }
 
 const REGEX_RULES: Array<[string, RegExp]> = [
-  ['phish_payroll_urgency', /(payroll\s+update|action\s+required|verify\s+your\s+account|password\s+expir)/i],
-  ['vba_macro_dropper', /(AutoOpen|Workbook_Open|powershell\s+-enc|\.xlsm|cmd\.exe)/i],
-  ['parcel_lure', /(parcel\s+could\s+not\s+be\s+delivered|customs\s+fee|redelivery)/i],
+  ['phish_payroll_urgency', /(payroll\s+(?:update|disbursement)|action\s+required|verify\s+(?:your\s+account|your\s+identity|pin|billing|credentials?)|password\s+(?:expir|reset)|account\s+(?:suspended|locked|limited)|confirm\s+your\s+(?:login|password|identity))/i],
+  ['vba_macro_dropper', /(AutoOpen|Workbook_Open|powershell(?:\.exe)?\s+.*-(?:enc|encodedcommand)|Invoke-Expression|\biex\s+|Net\.WebClient|DownloadString|DownloadFile|FromBase64String|Add-MpPreference\s+-Exclusion|\.xlsm|cmd\.exe|\/dev\/tcp\/|\bnc\s+-e\b|(?:curl|wget)\s+[^|\n]+\|\s*(?:sh|bash))/i],
+  ['script_xss_stealer', /(<script\b[^>]*>|\bon[a-z]{3,22}\s*=\s*["']?[^"'>]*(?:alert|prompt|confirm|eval|atob|location|fetch|document\.cookie)|\bjavascript:\s*[a-z_$]|<form[^>]+action=[^>]+password|\bdocument\.(?:cookie|domain|write)\b)/i],
+  ['parcel_lure', /(parcel\s+(?:could\s+not\s+be\s+delivered|delivery\s+failed)|customs\s+fee|redelivery\s+fee)/i],
+  ['financial_giftcard_lure', /(gift\s*cards?|redemption\s*codes?|claim\s+urgently|unclaimed\s+tax\s+refund|ssn\s+and\s+(?:bank\s+)?routing|wire\s+transfer|seed\s+phrase|recovery\s+phrase)/i],
+  ['smishing_prize_lure', /(selected\s+to\s+receive|prize\s+(?:reward|jackpot)|claim\s+code\s+[a-z0-9]{3,}|free\s+entry\s+in\s+\d+\s+a\s+wkly|std\s+txt\s+rate|\bcall\s+0(?:800|845|906)[\d\s]{5,}|\b0(?:800|845|906)\s+\d{3}\s+\d{4}\b|entitled\s+to\s+update\s+to\s+the\s+latest|you\s+have\s+won\b|\bwin\s+cash\b|\bfree\s+membership\b|\b(?:txt|text|send|reply)\s*(?:>|\s)\s*[a-z0-9]{2,12}\s+(?:to|and\s+send\s+to)\s+\d{4,6}\b|\b(?:150p|50p|£\d[\d,]*)\s*(?:\/msg|prize|cash|voucher|guaranteed))/i],
 ];
 
 export function runTextPatternCheck(artifact: Record<string, unknown>): AnalyzerResult {
   const text = [artifact.value, artifact.subject, artifact.body, artifact.filename]
     .map((v) => String(v ?? ''))
-    .join(' ');
+    .join(' ')
+    .trim();
 
   const matched = REGEX_RULES.filter(([, pat]) => pat.test(text)).map(([name]) => name);
 
-  if (matched.includes('vba_macro_dropper')) {
+  // Informational 2FA OTP transactional safety check (zero outbound links)
+  const hasLink = /https?:\/\/|www\.|\b[a-z0-9-]{2,}\.(?:com|net|org|xyz|top|ru|rest|online|site|info|tk|ml|ga|cf|gq|click|work|buzz)\b/i.test(text);
+  if (!hasLink && matched.length === 0) {
+    const hasOtp = /\b(verification code|security code|one-time passcode|otp|auth code|login code)\b/i.test(text);
+    const hasPin = /\b\d{4,8}\b/.test(text);
+    const hasWarning = /\b(never share|do not share|don't share)\b/i.test(text);
+    if (hasOtp && hasPin && (hasWarning || text.split(/\s+/).length <= 30)) {
+      return {
+        analyzer_name: 'TextPatternCheck',
+        analyzer_title: 'Text pattern check',
+        tier: 2,
+        verdict: 'clean',
+        risk_label: 'No detections',
+        counted: true,
+        status: 'SUCCESS',
+        confidence: 0,
+        note: 'Transactional 2FA verification notice with no outbound links or credential harvesting.',
+        evidence: { category: 'Transactional 2FA', engine: 'regex' },
+      };
+    }
+  }
+
+  if (matched.includes('vba_macro_dropper') || matched.includes('script_xss_stealer')) {
+    return {
+      analyzer_name: 'TextPatternCheck',
+      analyzer_title: 'Text pattern check',
+      tier: 2,
+      verdict: 'malicious',
+      risk_label: 'High risk',
+      counted: true,
+      status: 'SUCCESS',
+      confidence: 90,
+      note: 'Matched high-risk script execution, XSS event payload, dropper, or credential/cookie exfiltration syntax.',
+      evidence: { matched_rules: matched, engine: 'regex' },
+    };
+  }
+
+  const hasUrgency = /\b(urgent|urgently|immediately|suspended|locked|unauthorized|within 24 hours|within 12 hours|within 2 hours|expire|expired|action required|security alert|asap|right now)\b/i.test(text);
+  const asksSensitive = /\b(password|passcode|ssn|social security|credit card|cvv|pin|bank account|routing number|seed phrase|recovery phrase|re-enter|verify your account|verify your identity|claim now)\b/i.test(text);
+  const hasBecPretext = /\b(board meeting|cannot take calls|can't take calls|keep this confidential|redemption codes|wire transfer|gift cards?)\b/i.test(text);
+
+  if (
+    matched.includes('phish_payroll_urgency') ||
+    matched.includes('parcel_lure') ||
+    matched.includes('financial_giftcard_lure') ||
+    matched.includes('smishing_prize_lure') ||
+    (asksSensitive && (hasUrgency || hasLink)) ||
+    (hasBecPretext && (hasUrgency || /\$\s*\d/.test(text)))
+  ) {
     return {
       analyzer_name: 'TextPatternCheck',
       analyzer_title: 'Text pattern check',
@@ -915,9 +1262,31 @@ export function runTextPatternCheck(artifact: Record<string, unknown>): Analyzer
       risk_label: 'Needs attention',
       counted: true,
       status: 'SUCCESS',
-      confidence: 55,
-      note: 'Matched execution-related text; this is not proof of malware',
+      confidence: 78,
+      note: `Matched phishing, smishing, or social-engineering lure indicators (${matched.join(', ') || 'urgency+credential/financial pretext'}).`,
       evidence: { matched_rules: matched, engine: 'regex' },
+    };
+  }
+
+  // Benign source code or markup fragments without dangerous execution/credential forms
+  const looksLikeBenignCodeOrMarkup =
+    (/(^|\n)\s*(function\s+\w+|const\s+\w+\s*=|let\s+\w+\s*=|export\s+(?:async\s+)?function|import\s+.+from\s+|\$[A-Za-z_]\w*\s*=|Set-Az|New-Az|Get-AzureRm)/im.test(text) ||
+      (/<\/?[a-z][a-z0-9]*(?:\s[^>]*)?>/i.test(text) && !/<(script|iframe|object|embed|form)\b/i.test(text))) &&
+    !hasUrgency &&
+    !asksSensitive;
+
+  if (looksLikeBenignCodeOrMarkup) {
+    return {
+      analyzer_name: 'TextPatternCheck',
+      analyzer_title: 'Text pattern check',
+      tier: 2,
+      verdict: 'clean',
+      risk_label: 'No detections',
+      counted: true,
+      status: 'SUCCESS',
+      confidence: 0,
+      note: 'Static code/markup check found no dangerous execution, XSS handlers, or credential harvesting.',
+      evidence: { category: 'Benign code or markup', engine: 'regex' },
     };
   }
 
@@ -944,8 +1313,8 @@ export function runTextPatternCheck(artifact: Record<string, unknown>): Analyzer
     risk_label: 'Unknown',
     counted: true,
     status: 'SUCCESS',
-    confidence: 30,
-    note: 'No text patterns matched; file content was not fully scanned',
+    confidence: 20,
+    note: 'No phishing text patterns matched.',
     evidence: { engine: 'regex' },
   };
 }

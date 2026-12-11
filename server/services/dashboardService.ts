@@ -1,5 +1,5 @@
 import { store } from '../store.ts';
-import type { UserRecord } from '../types.ts';
+import type { SubmissionRecord, UserRecord } from '../types.ts';
 
 const MONTH_NAMES = [
   '',
@@ -27,6 +27,123 @@ function monthBounds(year: number, month: number): [number, number] {
 function prevMonth(year: number, month: number): [number, number] {
   if (month === 1) return [year - 1, 12];
   return [year, month - 1];
+}
+
+function canonicalResult(verdict: string | undefined, riskScore: number): 'Safe' | 'Suspicious' | 'Dangerous' {
+  const v = String(verdict || '').toUpperCase();
+  if (v === 'DANGEROUS' || v === 'PHISHING' || v === 'MALICIOUS') return 'Dangerous';
+  if (v === 'SUSPICIOUS') return 'Suspicious';
+  if (v === 'SAFE' || v === 'CLEAN' || v === 'BENIGN') return 'Safe';
+  if (riskScore >= 8) return 'Dangerous';
+  if (riskScore >= 4) return 'Suspicious';
+  return 'Safe';
+}
+
+function urlScans(scans: SubmissionRecord[]) {
+  return scans.filter((s) => (s.type || 'URL') === 'URL');
+}
+
+function scanResultCounts(scans: SubmissionRecord[]) {
+  const counts = { safe: 0, suspicious: 0, dangerous: 0 };
+  for (const scan of scans) {
+    const riskScore = Number(scan.score ?? 0);
+    const res = canonicalResult(scan.verdict, riskScore);
+    if (res === 'Dangerous') counts.dangerous++;
+    else if (res === 'Suspicious') counts.suspicious++;
+    else counts.safe++;
+  }
+  return counts;
+}
+
+function utcDateKey(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+function scanDate(s: SubmissionRecord): Date | null {
+  const raw = s.created_at;
+  if (!raw) return null;
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function scansOnDate(scans: SubmissionRecord[], targetKey: string) {
+  return scans.filter((s) => {
+    const d = scanDate(s);
+    return d !== null && utcDateKey(d) === targetKey;
+  });
+}
+
+function scansSince(scans: SubmissionRecord[], startKey: string) {
+  return scans.filter((s) => {
+    const d = scanDate(s);
+    return d !== null && utcDateKey(d) >= startKey;
+  });
+}
+
+function isSmsScan(item: SubmissionRecord): boolean {
+  const mode = typeof item.raw_payload?.mode === 'string' ? item.raw_payload.mode.toLowerCase() : '';
+  const mod = typeof item.raw_payload?.module === 'string' ? item.raw_payload.module.toLowerCase() : '';
+  return mode === 'sms' || mod === 'sms_security' || /sms/i.test(item.ai_category || '') || /sms/i.test(item.channel || '');
+}
+
+function computeDashboardStats(currentUser: UserRecord) {
+  const adminView = Boolean(currentUser.is_admin || currentUser.is_cert || currentUser.role === 'ADMIN');
+  const allHistory = [...store.submissions];
+  const userHistory = !adminView ? allHistory.filter((item) => item.user_id === currentUser.id) : [];
+
+  const globalUrlHistory = urlScans(allHistory);
+  const history = adminView ? allHistory : userHistory;
+  const urlHistory = adminView ? globalUrlHistory : urlScans(userHistory);
+
+  const { dangerous, suspicious, safe } = scanResultCounts(urlHistory);
+  const {
+    dangerous: allDangerous,
+    suspicious: allSuspicious,
+  } = scanResultCounts(history);
+
+  const emails = history.filter((i) => i.type === 'MAIL').length;
+  const urls = history.filter((i) => i.type === 'URL').length;
+  const credentials = history.filter((i) => i.raw_payload?.module === 'credential_security').length;
+  const files = history.filter((i) => i.type === 'FILE').length;
+  const transfers = history.filter((i) => i.raw_payload?.module === 'transfer_security').length;
+  const smsScans = history.filter((i) => isSmsScan(i)).length;
+
+  const now = new Date();
+  const todayKey = utcDateKey(now);
+  const weekStartKey = utcDateKey(
+    new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 6))
+  );
+
+  const todaysScans = scansOnDate(history, todayKey).length;
+  const weeklyScans = scansSince(history, weekStartKey).length;
+
+  const totalUsers = store.users.filter((u) => !u.is_admin && u.role !== 'ADMIN').length;
+  const dayAgo = Date.now() - 86_400_000;
+  const recentUsers = new Set(
+    allHistory.filter((s) => Date.parse(s.created_at) >= dayAgo).map((s) => s.user_id)
+  );
+  recentUsers.add(currentUser.id);
+
+  return {
+    totalUsers: adminView ? totalUsers : 0,
+    totalUrlsScanned: urls,
+    safeUrls: safe,
+    suspiciousUrls: suspicious,
+    dangerousUrls: dangerous,
+    todaysScans,
+    weeklyScans,
+    totalThreats: allDangerous + allSuspicious,
+    emailsScanned: emails,
+    credentialsScanned: credentials,
+    filesScanned: files,
+    transfersScanned: transfers,
+    smsScanned: smsScans,
+    urlsAnalyzed: urls,
+    suspiciousCases: suspicious,
+    safeResults: safe,
+    totalScans: history.length,
+    activeSessions: recentUsers.size,
+  };
 }
 
 export function computeDashboard(year: number, month: number, scope: string, currentUser: UserRecord) {
@@ -89,6 +206,7 @@ export function computeDashboard(year: number, month: number, scope: string, cur
   }).length;
 
   return {
+    stats: computeDashboardStats(currentUser),
     month,
     year,
     month_label: MONTH_NAMES[month] || '',

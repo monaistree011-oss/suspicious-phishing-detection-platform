@@ -83,7 +83,29 @@ export interface Submission {
   raw_payload?: Record<string, unknown>;
 }
 
+export interface DashboardStats {
+  totalUsers: number;
+  totalUrlsScanned: number;
+  safeUrls: number;
+  suspiciousUrls: number;
+  dangerousUrls: number;
+  todaysScans: number;
+  weeklyScans: number;
+  totalThreats: number;
+  emailsScanned: number;
+  credentialsScanned: number;
+  filesScanned: number;
+  transfersScanned: number;
+  smsScanned: number;
+  urlsAnalyzed: number;
+  suspiciousCases: number;
+  safeResults: number;
+  totalScans: number;
+  activeSessions: number;
+}
+
 export interface DashboardData {
+  stats?: DashboardStats;
   month: number;
   year: number;
   month_label: string;
@@ -118,80 +140,5 @@ export interface DashboardData {
     hashes: number;
     ioc_groups: number;
   };
-}
-
-export type MessageClassification = 'Safe' | 'Unwanted' | 'Suspicious' | 'Dangerous';
-
-export interface EmbeddingPoint {
-  id: number;
-  x: number;
-  y: number;
-  classification: MessageClassification;
-  subject: string;
-  sender: string;
-  date: string;
-  campaign_name?: string | null;
-}
-
-export interface CampaignWindow {
-  name: string;
-  start_date: string;
-  end_date: string;
-  start_label: string;
-  end_label: string;
-  start_offset_days: number;
-  duration_days: number;
-  message_count: number;
-}
-
-export interface CampaignsData {
-  period_days: number;
-  total_messages: number;
-  largest_campaign: {
-    name: string;
-    count: number;
-  };
-  peak_day: {
-    date_label: string;
-    count: number;
-  };
-  variance_explained_pct: number;
-  cluster_counts: {
-    Safe: number;
-    Unwanted: number;
-    Suspicious: number;
-    Dangerous: number;
-  };
-  embedding_points: EmbeddingPoint[];
-  near_known_bad: EmbeddingPoint[];
-  novel_messages: EmbeddingPoint[];
-  messages_per_day: {
-    date_label: string;
-    other: number;
-    dangerous: number;
-  }[];
-  campaign_windows: CampaignWindow[];
-  classification_mix: {
-    Safe: { count: number; pct: number };
-    Unwanted: { count: number; pct: number };
-    Suspicious: { count: number; pct: number };
-    Dangerous: { count: number; pct: number };
-  };
-}
-
-export type LiveEventType =
-  | 'threat_detected'
-  | 'url_analyzed'
-  | 'email_analyzed'
-  | 'blocked'
-  | 'alert'
-  | 'detection';
-
-export interface LiveEvent {
-  id: string;
-  type: LiveEventType;
-  message: string;
-  timestamp: Date | string;
-  data?: Record<string, unknown>;
 }
 

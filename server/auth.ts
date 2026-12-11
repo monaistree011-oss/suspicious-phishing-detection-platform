@@ -68,7 +68,7 @@ export function serializeUser(user: UserRecord) {
   };
 }
 
-export function getCurrentUser(req: AuthedRequest, res: Response, next: NextFunction): void {
+export function resolveRequestUser(req: Request): UserRecord | null {
   let token = req.cookies?.[COOKIE_NAME] as string | undefined;
   if (!token) {
     const authHeader = req.headers.authorization || '';
@@ -76,21 +76,18 @@ export function getCurrentUser(req: AuthedRequest, res: Response, next: NextFunc
       token = authHeader.slice(7).trim();
     }
   }
-
-  if (!token) {
-    res.status(401).json({ detail: 'Not authenticated' });
-    return;
-  }
+  if (!token) return null;
 
   const payload = decodeToken(token);
-  if (!payload?.sub) {
-    res.status(401).json({ detail: 'Invalid session token' });
-    return;
-  }
+  if (!payload?.sub) return null;
 
-  const user = store.users.find((u) => u.id === Number(payload.sub));
+  return store.users.find((u) => u.id === Number(payload.sub)) ?? null;
+}
+
+export function getCurrentUser(req: AuthedRequest, res: Response, next: NextFunction): void {
+  const user = resolveRequestUser(req);
   if (!user) {
-    res.status(401).json({ detail: 'User not found' });
+    res.status(401).json({ detail: 'Not authenticated' });
     return;
   }
 

@@ -1,289 +1,1646 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Tab, Tabs, TextField, Typography } from '@mui/material';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  Alert,
+  Box,
+  Button,
+  CircularProgress,
+  IconButton,
+  LinearProgress,
+  Tab,
+  Tabs,
+  TextField,
+  Tooltip,
+  Typography,
+  useTheme,
+} from '@mui/material';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
 import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
 import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined';
 import CloseIcon from '@mui/icons-material/Close';
 import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
-import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import EmailOutlinedIcon from '@mui/icons-material/EmailOutlined';
 import LinkRoundedIcon from '@mui/icons-material/LinkRounded';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
+import SmsOutlinedIcon from '@mui/icons-material/SmsOutlined';
+import CodeRoundedIcon from '@mui/icons-material/CodeRounded';
+import ChatOutlinedIcon from '@mui/icons-material/ChatOutlined';
 import BoltRoundedIcon from '@mui/icons-material/BoltRounded';
 import StorageOutlinedIcon from '@mui/icons-material/StorageOutlined';
-import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import LayersOutlinedIcon from '@mui/icons-material/LayersOutlined';
 import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
+import AccessTimeRoundedIcon from '@mui/icons-material/AccessTimeRounded';
+import AttachFileRoundedIcon from '@mui/icons-material/AttachFileRounded';
+import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
+import CheckCircleOutlineRoundedIcon from '@mui/icons-material/CheckCircleOutlineRounded';
+import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded';
+import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
+import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import { api } from '../api/client';
+import {
+  chatMultipart,
+  extractApiError,
+  imageCheckFile,
+  multimodalCheck,
+  optimizeImageForUpload,
+  parseRateLimitError,
+  postMultipartResilient,
+  textCheck,
+  urlCheck,
+} from '../api/multimodalApi';
+import { DetectionFaqSection } from '../components/DetectionFaqSection';
+import { EngineSettingsDialog } from '../components/EngineSettingsDialog';
+import { SendMatrixIcon } from '../components/SendMatrixIcon';
+import { type PipelineModelMetric, ThreatAnalyticsChart } from '../components/ThreatAnalyticsChart';
+import { useAuth } from '../context/AuthContext';
+import type { Verdict } from '../types';
 
-type Mode = 'text' | 'sms' | 'emails' | 'urls' | 'script' | 'images' | 'chat';
-type Provider = { id: string; label: string; configured: boolean; defaultModel: string; models: string[]; supportsImages: boolean; visionModels?: string[]; external: boolean; reason?: string; modelStatus?: Record<string, boolean> | null };
-type AIResult = { provider: string; model: string; mode: string; verdict: string; summary: string; signals: string[]; recommendations: string[]; limitations: string[] };
-type LocalResult = { verdict: string; note: string; reports: { analyzer_title: string; verdict: string; note: string }[] };
-const modes: { id: Mode; label: string; placeholder: string }[] = [
-  { id: 'text', label: 'Text', placeholder: 'Paste the text content you want to analyze...' },
-  { id: 'sms', label: 'SMS', placeholder: 'Paste an SMS message to analyze…' },
-  { id: 'emails', label: 'Emails', placeholder: 'Paste the full email content here, including headers if available...' },
-  { id: 'urls', label: 'URLs', placeholder: 'https://example.com' },
-  { id: 'script', label: 'Script', placeholder: 'Paste a script to analyze (it will not be executed)…' },
-  { id: 'images', label: 'Images', placeholder: 'Add optional context for this image…' },
-  { id: 'chat', label: 'Chat', placeholder: 'Ask about a suspicious message, link or image…' },
+type Mode = 'emails' | 'urls' | 'text' | 'sms' | 'script' | 'images' | 'chat';
+
+interface Provider {
+  id: string;
+  label: string;
+  configured: boolean;
+  byoConfigured?: boolean;
+  serverConfigured?: boolean;
+  keySource?: 'byo' | 'server' | 'none';
+  apiKeyHint?: string;
+  baseUrl?: string;
+  defaultModel: string;
+  models: string[];
+  supportsImages: boolean;
+  visionModels?: string[];
+  external: boolean;
+  reason?: string;
+}
+
+interface FusionMetrics {
+  fused_prob: number;
+  label: 0 | 1;
+  text: number | null;
+  url: number | null;
+  img: number | null;
+  ocr: number | null;
+}
+
+interface DetectionResult {
+  provider: string;
+  model: string;
+  mode: string;
+  verdict: Verdict;
+  label?: 0 | 1 | 'phishing' | 'benign' | 'malware';
+  score?: number;
+  confidence?: number;
+  phishing_score?: number;
+  probs?: {
+    safe?: number;
+    benign?: number;
+    suspicious?: number;
+    phishing?: number;
+    malware?: number;
+  };
+  model_contributions?: {
+    bert?: PipelineModelMetric;
+    resnet?: PipelineModelMetric;
+    ocr?: PipelineModelMetric | number | null;
+    top_contributor?: string;
+    text?: number | null;
+    url?: number | null;
+    image?: number | null;
+    ocr_score?: number | null;
+    heuristics?: number | null;
+    llm?: number | null;
+  };
+  latency_ms?: number;
+  explanation?: string;
+  explanation_source?: string;
+  summary: string;
+  signals: string[];
+  recommendations: string[];
+  limitations: string[];
+  fusion?: FusionMetrics;
+  ocr?: { text: string | null; duration_ms: number | null; error?: string };
+  ocr_text?: string | null;
+  ocr_duration_ms?: number | null;
+  url?: string | null;
+  extracted_url?: string | null;
+  dataset_match?: {
+    matched: boolean;
+    id?: string;
+    type?: string;
+    ground_truth?: 'phishing' | 'benign';
+    split?: string;
+    source: string | null;
+    category: string | null;
+  };
+}
+
+const MODES: { id: Mode; label: string; placeholder: string; title: string; subtitle: string }[] = [
+  {
+    id: 'text',
+    label: 'Text',
+    title: 'Text Analysis',
+    subtitle: 'Evaluate pasted messages for social engineering tactics and extracted links.',
+    placeholder: 'Enter any suspicious message or text...',
+  },
+  {
+    id: 'sms',
+    label: 'SMS',
+    title: 'SMS / Smishing Analysis',
+    subtitle: 'Check short text alerts for urgent delivery, banking, or account-lock lures.',
+    placeholder: 'Enter any SMS message or verification text...',
+  },
+  {
+    id: 'emails',
+    label: 'Emails',
+    title: 'Email Analysis',
+    subtitle: 'Analyze email content, headers, and embedded URLs for phishing and credential lures.',
+    placeholder: 'Paste email subject and body to analyze...',
+  },
+  {
+    id: 'urls',
+    label: 'URLs',
+    title: 'URL Analysis',
+    subtitle: 'Inspect links for domain spoofing, suspicious patterns, and reputation intelligence.',
+    placeholder: 'Enter any suspicious URL to check for phishing...',
+  },
+  {
+    id: 'script',
+    label: 'Script',
+    title: 'Script Inspection',
+    subtitle: 'Inspect scripts statically for obfuscation, encoded PowerShell, or downloader chains.',
+    placeholder: 'Paste any script or code snippet to analyze statically (never executed)...',
+  },
+  {
+    id: 'images',
+    label: 'Images',
+    title: 'Screenshot & Image OCR',
+    subtitle: 'Extract text with Tesseract OCR, detect embedded URLs, and inspect screenshots.',
+    placeholder: 'Add optional context for this screenshot or image...',
+  },
+  {
+    id: 'chat',
+    label: 'Chat',
+    title: 'Multimodal Triage',
+    subtitle: 'Combine message text or questions with an optional screenshot for fused analysis.',
+    placeholder: 'Ask anything about phishing, suspicious content, or upload a screenshot...',
+  },
 ];
-const PHISHING_EMAIL_SAMPLE = `From: "Meridian IT Security" <security-alert@meridian-support-verify.com>
-Subject: URGENT: Mandatory Password & MFA Reset Required Within 2 Hours
 
-Dear Employee,
-
-Our monitoring system detected an unauthorized sign-in attempt on your Meridian corporate account.
-To prevent immediate suspension of your mailbox and VPN access, verify your credentials now:
-
-https://meridian-sso-login.verify-account-check.com/auth/reset
-
-Failure to complete verification within 2 hours will result in temporary account lock.
-
-Regards,
-IT Helpdesk`;
-const PHISHING_URL_SAMPLE = {
-  url: 'https://paypa1-security-verify.com/account/login?session=expired',
-  legitimateDomain: 'paypal.com',
-  legitimateUrl: 'https://www.paypal.com/signin',
+const LOCAL_PROVIDER: Provider = {
+  id: 'local',
+  label: 'Local Multimodal Fusion',
+  configured: true,
+  defaultModel: 'OCR + URL + Heuristics',
+  models: ['OCR + URL + Heuristics'],
+  supportsImages: true,
+  visionModels: ['OCR + URL + Heuristics'],
+  external: false,
 };
-const SMISHING_TEXT_SAMPLE = `MERIDIAN BANK ALERT: Your debit card ending in 4821 has been temporarily restricted due to unusual activity. Confirm your identity immediately at https://meridian-card-verify.com/unlock or reply STOP to cancel.`;
-const LOCAL: Provider = { id: 'local', label: 'Local heuristics', configured: true, defaultModel: 'Built-in checks', models: ['Built-in checks'], supportsImages: false, external: false };
+
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
-const MAX_IMAGE = 5 * 1024 * 1024;
-const providerInfo: Record<string, { badge: string; icon: React.ReactNode }> = {
-  groq: { badge: 'Free tier', icon: <BoltRoundedIcon /> },
-  gemini: { badge: 'Free tier', icon: <AutoAwesomeOutlinedIcon /> },
-  huggingface: { badge: 'ONNX', icon: <SmartToyOutlinedIcon /> },
-  openrouter: { badge: 'Model catalog', icon: <LayersOutlinedIcon /> },
-  openai: { badge: 'API', icon: <MemoryOutlinedIcon /> },
+const MAX_IMAGE_BYTES = 24 * 1024 * 1024;
+
+const PROVIDER_META: Record<string, { badge: string; icon: React.ReactNode }> = {
+  local: { badge: 'OCR + Fusion', icon: <ShieldOutlinedIcon /> },
+  gemini: { badge: 'Server AI', icon: <AutoAwesomeOutlinedIcon /> },
+  openai: { badge: 'Server AI', icon: <MemoryOutlinedIcon /> },
+  groq: { badge: 'Server AI', icon: <BoltRoundedIcon /> },
+  openrouter: { badge: 'Catalog', icon: <LayersOutlinedIcon /> },
   ollama: { badge: 'Self-hosted', icon: <StorageOutlinedIcon /> },
-  local: { badge: 'Text only', icon: <ShieldOutlinedIcon /> },
 };
+
+function cleanExplanationText(raw?: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/__(.*?)__/g, '$1')
+    .replace(/^\s*[-*]\s+/gm, '• ')
+    .trim();
+}
+
+function buildConfidenceBars(res: DetectionResult): Array<{ label: string; pct: number; color: string }> {
+  const phishingRaw =
+    typeof res.probs?.phishing === 'number'
+      ? res.probs.phishing
+      : typeof res.phishing_score === 'number'
+        ? res.phishing_score
+        : typeof res.fusion?.fused_prob === 'number'
+          ? res.fusion.fused_prob
+          : 0;
+  const benignRaw =
+    typeof res.probs?.benign === 'number'
+      ? res.probs.benign
+      : typeof res.probs?.safe === 'number'
+        ? res.probs.safe
+        : Math.max(0, 1 - phishingRaw);
+
+  const rows: Array<{ label: string; pct: number; color: string }> = [
+    {
+      label: 'Benign',
+      pct: Math.round(Math.max(0, Math.min(1, benignRaw)) * 1000) / 10,
+      color: '#10b981',
+    },
+    {
+      label: 'Phishing',
+      pct: Math.round(Math.max(0, Math.min(1, phishingRaw)) * 1000) / 10,
+      color: '#ef4444',
+    },
+  ];
+
+  if (typeof res.probs?.malware === 'number') {
+    rows.push({
+      label: 'Malware',
+      pct: Math.round(Math.max(0, Math.min(1, res.probs.malware)) * 1000) / 10,
+      color: '#a855f7',
+    });
+  }
+
+  return rows;
+}
 
 export const DetectionPage: React.FC = () => {
+  const theme = useTheme();
+  const isDark = theme.palette.mode === 'dark';
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { refreshSubmissions } = useAuth();
   const [mode, setMode] = useState<Mode>('emails');
-  const [inputs, setInputs] = useState<Record<Mode, string>>({ text: '', sms: '', emails: '', urls: '', script: '', images: '', chat: '' });
+  const [inputs, setInputs] = useState<Record<Mode, string>>({
+    emails: '',
+    urls: '',
+    text: '',
+    sms: '',
+    script: '',
+    images: '',
+    chat: '',
+  });
   const [legitimateDomain, setLegitimateDomain] = useState('');
   const [legitimateUrl, setLegitimateUrl] = useState('');
-  const [providers, setProviders] = useState<Provider[]>([LOCAL]);
+  const [showDomainCompare, setShowDomainCompare] = useState(false);
+
+  const [providers, setProviders] = useState<Provider[]>([LOCAL_PROVIDER]);
+  const [ocrEnabled, setOcrEnabled] = useState(true);
   const [providerId, setProviderId] = useState(() => localStorage.getItem('detection_provider') || 'local');
-  const [model, setModel] = useState(() => localStorage.getItem('detection_model') || LOCAL.defaultModel);
+  const [model, setModel] = useState(
+    () => localStorage.getItem('detection_model') || LOCAL_PROVIDER.defaultModel
+  );
+
   const [engineOpen, setEngineOpen] = useState(false);
-  const [draftId, setDraftId] = useState('local');
-  const [draftModel, setDraftModel] = useState(LOCAL.defaultModel);
-  const [customModel, setCustomModel] = useState(false);
   const [providerError, setProviderError] = useState('');
-  const [verification, setVerification] = useState<{ key: string; message: string; success: boolean } | null>(null);
-  const [verifying, setVerifying] = useState(false);
-  const [file, setFile] = useState<File | null>(null);
+  const [verification, setVerification] = useState<{
+    key: string;
+    message: string;
+    success: boolean;
+  } | null>(null);
+
+  const [filesByMode, setFilesByMode] = useState<Record<Mode, File | null>>({
+    emails: null,
+    urls: null,
+    text: null,
+    sms: null,
+    script: null,
+    images: null,
+    chat: null,
+  });
   const [preview, setPreview] = useState('');
   const [loading, setLoading] = useState(false);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [error, setError] = useState('');
-  const [result, setResult] = useState<AIResult | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const provider = providers.find(p => p.id === providerId) || { ...LOCAL, id: providerId, label: providerId, configured: false, external: true, supportsImages: false };
-  const draft = providers.find(p => p.id === draftId) || LOCAL;
+  const [resultsByMode, setResultsByMode] = useState<Record<Mode, DetectionResult | null>>({
+    emails: null,
+    urls: null,
+    text: null,
+    sms: null,
+    script: null,
+    images: null,
+    chat: null,
+  });
+  const [copied, setCopied] = useState(false);
+  const [ocrCopied, setOcrCopied] = useState(false);
+  const [rawJsonOpen, setRawJsonOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const chatFileInputRef = useRef<HTMLInputElement>(null);
+  const handledPrefillRef = useRef<string | null>(null);
+
+  const file = filesByMode[mode];
+  const setFile = useCallback(
+    (next: File | null) => {
+      setFilesByMode((prev) => ({ ...prev, [mode]: next }));
+    },
+    [mode]
+  );
+
+  const result = resultsByMode[mode];
+  const setResult = useCallback(
+    (next: DetectionResult | null) => {
+      setResultsByMode((prev) => ({ ...prev, [mode]: next }));
+    },
+    [mode]
+  );
+
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = setInterval(() => {
+      setCooldownSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldownSeconds]);
+
+  const provider =
+    providers.find((p) => p.id === providerId) || {
+      ...LOCAL_PROVIDER,
+      id: providerId,
+      label: providerId,
+      configured: false,
+      external: true,
+      supportsImages: false,
+    };
+
   const text = inputs[mode];
   const needsImage = mode === 'images';
-  const withImage = (mode === 'images' || mode === 'chat') && !!file;
-  const canUseImage = provider.supportsImages && (provider.visionModels || []).includes(model);
-  const canAnalyze = !loading && provider.configured && (needsImage ? !!file : !!text.trim() || withImage) && (!withImage || canUseImage);
+  const withImage = (mode === 'images' || mode === 'chat') && Boolean(file);
+  const canUseImage =
+    provider.id === 'local'
+      ? ocrEnabled
+      : provider.supportsImages &&
+        (!provider.visionModels?.length || provider.visionModels.includes(model) || provider.keySource === 'byo');
+  const canAnalyze =
+    !loading &&
+    cooldownSeconds <= 0 &&
+    provider.configured &&
+    (needsImage ? Boolean(file) : Boolean(text.trim()) || withImage) &&
+    (!withImage || canUseImage);
 
   const loadProviders = async () => {
     try {
-      const { data } = await api.get<{ providers: Provider[] }>('/multimodal/providers');
-      setProviders([LOCAL, ...data.providers.filter(p => p.id !== 'local')]);
-      // Migrate the discontinued preset, while retaining user-entered custom IDs.
-      const gemini = data.providers.find(p => p.id === 'gemini');
-      if (localStorage.getItem('detection_provider') === 'gemini' && localStorage.getItem('detection_model') === 'gemini-2.5-flash' && gemini) {
-        setModel(gemini.defaultModel);
-        localStorage.setItem('detection_model', gemini.defaultModel);
-      }
-      if (!localStorage.getItem('detection_provider')) {
-        const first = data.providers.find(p => p.configured);
-        if (first) { setProviderId(first.id); setModel(first.defaultModel); localStorage.setItem('detection_provider', first.id); localStorage.setItem('detection_model', first.defaultModel); }
+      const { data } = await api.get<{
+        providers: Provider[];
+        ocr_enabled?: boolean;
+      }>('/multimodal/providers');
+      const nextList = [LOCAL_PROVIDER, ...data.providers.filter((p) => p.id !== 'local')];
+      setProviders(nextList);
+      setOcrEnabled(data.ocr_enabled ?? true);
+
+      // Clean up legacy preset model IDs stored from earlier sessions
+      const storedProvider = localStorage.getItem('detection_provider');
+      const storedModel = localStorage.getItem('detection_model');
+      const matched = nextList.find((p) => p.id === storedProvider);
+      if (!matched || !matched.configured) {
+        const firstReady = nextList.find((p) => p.id !== 'local' && p.configured) || LOCAL_PROVIDER;
+        setProviderId(firstReady.id);
+        setModel(firstReady.defaultModel);
+        localStorage.setItem('detection_provider', firstReady.id);
+        localStorage.setItem('detection_model', firstReady.defaultModel);
+      } else if (storedModel === 'gemini-2.5-flash' || storedModel === 'gemini-3.5-flash-lite') {
+        setModel(matched.defaultModel);
+        localStorage.setItem('detection_model', matched.defaultModel);
       }
       setProviderError('');
     } catch {
-      setProviders([LOCAL]);
-      setProviderError('AI provider availability could not be loaded. Local heuristic checks remain available.');
+      setProviders([LOCAL_PROVIDER]);
+      setProviderError('Server AI engine status unavailable. Local Multimodal Fusion remains active.');
     }
   };
-  useEffect(() => { void loadProviders(); }, []);
+
   useEffect(() => {
-    if (!file) { setPreview(''); return; }
-    const url = URL.createObjectURL(file); setPreview(url);
+    void loadProviders();
+  }, []);
+
+  useEffect(() => {
+    if (!file) {
+      setPreview('');
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
-  const activeMode = useMemo(() => modes.find(item => item.id === mode)!, [mode]);
+
+  const activeMode = useMemo(() => MODES.find((item) => item.id === mode)!, [mode]);
 
   const chooseFile = (candidate?: File) => {
     if (!candidate) return;
-    if (!IMAGE_TYPES.includes(candidate.type)) { setError('Choose a PNG, JPEG, WebP or GIF image.'); return; }
-    if (candidate.size > MAX_IMAGE) { setError('Image must be 5 MiB or smaller.'); return; }
-    setError(''); setFile(candidate);
-  };
-  const analyze = async () => {
-    if (!canAnalyze) return;
-    setLoading(true); setError(''); setResult(null);
-    const legDomain = legitimateDomain.trim();
-    const legUrl = legitimateUrl.trim();
-    try {
-      if (providerId === 'local') {
-        const { data } = await api.post<LocalResult>('/detection/analyze', { mode, text }, { timeout: 120000 });
-        const signals = data.reports.map(r => `${r.analyzer_title}: ${r.note}`);
-        if (mode === 'urls' && (legDomain || legUrl)) {
-          try {
-            const targetHost = new URL(text.includes('://') ? text.trim() : `https://${text.trim()}`).hostname.toLowerCase();
-            if (legDomain) {
-              const cleanDomain = legDomain.replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
-              const matchesDomain = targetHost === cleanDomain || targetHost.endsWith(`.${cleanDomain}`);
-              signals.push(matchesDomain
-                ? `Domain comparison: Target host "${targetHost}" matches legitimate domain "${cleanDomain}".`
-                : `Domain mismatch: Target host "${targetHost}" does not match legitimate domain "${cleanDomain}".`);
-            }
-            if (legUrl) {
-              const refHost = new URL(legUrl.includes('://') ? legUrl : `https://${legUrl}`).hostname.toLowerCase();
-              signals.push(targetHost === refHost
-                ? `Reference URL comparison: Target host "${targetHost}" matches reference URL host "${refHost}".`
-                : `Reference URL mismatch: Target host "${targetHost}" differs from reference URL host "${refHost}".`);
-            }
-          } catch {
-            // Skip host comparison if URL format is invalid; backend UrlReputation already reports it.
-          }
-        }
-        setResult({ provider: 'Local heuristics', model: 'Built-in checks', mode, verdict: data.verdict, summary: data.note, signals, recommendations: [], limitations: ['Heuristics do not establish that content is safe.'] });
-      } else {
-        const form = new FormData();
-        const query = mode === 'urls' && (legDomain || legUrl)
-          ? [text, legDomain ? `Legitimate Domain: ${legDomain}` : '', legUrl ? `Legitimate URL: ${legUrl}` : ''].filter(Boolean).join('\n')
-          : text;
-        form.append('provider', providerId); form.append('model', model); form.append('mode', mode); form.append('query', query);
-        if (withImage && file) form.append('file', file);
-        const { data } = await api.post<AIResult>('/multimodal/analyze', form, { timeout: 120000 });
-        setVerification({ key: `${providerId}:${model}`, message: 'Text or image analysis succeeded for this model during this session.', success: true });
-        setResult(data);
-      }
-    } catch (err: unknown) {
-      const e = err as { response?: { data?: { detail?: unknown } }; message?: string };
-      setError(typeof e.response?.data?.detail === 'string' ? e.response.data.detail : e.message || 'Analysis failed. Please try again.');
-    } finally { setLoading(false); }
-  };
-  const clear = () => {
-    setInputs(prev => ({ ...prev, [mode]: '' }));
-    if (mode === 'urls') { setLegitimateDomain(''); setLegitimateUrl(''); }
-    setFile(null); setResult(null); setError('');
-    if (fileInput.current) fileInput.current.value = '';
-  };
-  const loadSample = () => {
-    setResult(null); setError('');
-    if (mode === 'emails') setInputs(prev => ({ ...prev, emails: PHISHING_EMAIL_SAMPLE }));
-    if (mode === 'urls') {
-      setInputs(prev => ({ ...prev, urls: PHISHING_URL_SAMPLE.url }));
-      setLegitimateDomain(PHISHING_URL_SAMPLE.legitimateDomain);
-      setLegitimateUrl(PHISHING_URL_SAMPLE.legitimateUrl);
+    if (!IMAGE_TYPES.includes(candidate.type)) {
+      setError('Choose a PNG, JPEG, WebP, or GIF image.');
+      return;
     }
-    if (mode === 'text') setInputs(prev => ({ ...prev, text: SMISHING_TEXT_SAMPLE }));
-  };
-  const openEngine = () => { const selectedModel = providerId === 'gemini' && model === 'gemini-2.5-flash' ? provider.defaultModel : model; setDraftId(providerId); setDraftModel(selectedModel); setCustomModel(!provider.models.includes(selectedModel)); setEngineOpen(true); void loadProviders(); };
-  const verifyEngine = async () => {
-    setVerifying(true); setVerification(null);
-    try {
-      const form = new FormData();
-      form.append('provider', draftId); form.append('model', draftModel.trim()); form.append('mode', 'text');
-      form.append('query', 'The library opens at nine tomorrow.');
-      await api.post('/multimodal/analyze', form, { timeout: 120000 });
-      setVerification({ key: `${draftId}:${draftModel.trim()}`, message: 'Connection and text model verified with a test sentence. Image support is not tested.', success: true });
-    } catch (err: unknown) {
-      const e = err as { response?: { data?: { detail?: unknown } } };
-      setVerification({ key: `${draftId}:${draftModel.trim()}`, message: typeof e.response?.data?.detail === 'string' ? e.response.data.detail : 'Verification failed. Check the server connection.', success: false });
-    } finally { setVerifying(false); }
+    if (candidate.size > MAX_IMAGE_BYTES) {
+      setError('Image must be 24 MB or smaller.');
+      return;
+    }
+    setError('');
+    setFile(candidate);
   };
 
-  return <Box sx={{ maxWidth: 1100, mx: 'auto', display: 'grid', gap: 3 }}>
-    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-      <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}><ShieldOutlinedIcon sx={{ color: 'primary.main', fontSize: 38 }} /><Box><Typography variant="h4" sx={{ fontWeight: 750 }}>Multimodal Threat Detection</Typography><Typography color="text.secondary">Analyze suspicious messages, links, scripts, and screenshots with your selected engine.</Typography></Box></Box>
-      <Button component="a" href="/api/docs" target="_blank" rel="noopener noreferrer" variant="outlined">API Docs</Button>
-    </Box>
-    {providerError && <Alert severity="warning">{providerError}</Alert>}
-    <Box className="glass-card" sx={{ p: { xs: 2, md: 3 }, borderRadius: 4 }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, p: 1.5, border: '1px solid var(--g-accent-border)', borderRadius: 2, background: 'var(--g-accent-soft)' }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}><AutoAwesomeOutlinedIcon color="primary" fontSize="small" /><Typography variant="body2">Engine:</Typography><Typography fontWeight={700}>{provider.label}</Typography><Chip label={model || 'No model selected'} size="small" variant="outlined" /><Chip label={providerId === 'local' ? 'Local' : !provider.configured ? 'Not configured' : verification?.key === `${providerId}:${model}` ? (verification.success ? 'Verified' : 'Check failed') : 'Check required'} size="small" color={verification?.key === `${providerId}:${model}` && verification.success ? 'success' : 'default'} /></Box>
-        <Button variant="outlined" size="small" startIcon={<TuneOutlinedIcon />} onClick={openEngine}>Switch AI</Button>
+  const runAnalysisFor = useCallback(
+    async (targetMode: Mode, targetText: string, targetFile: File | null) => {
+      setLoading(true);
+      setError('');
+      setResultsByMode((prev) => ({ ...prev, [targetMode]: null }));
+      setCopied(false);
+      setOcrCopied(false);
+
+      try {
+        const usePreparedFile =
+          (targetMode === 'images' || targetMode === 'chat') && Boolean(targetFile)
+            ? await optimizeImageForUpload(targetFile!)
+            : null;
+
+        if (providerId === 'local') {
+          if (targetMode === 'urls') {
+            const { data } = await urlCheck<DetectionResult>(targetText.trim(), {
+              legitimateDomain: legitimateDomain.trim(),
+              legitimateUrl: legitimateUrl.trim(),
+            });
+            setResultsByMode((prev) => ({ ...prev, [targetMode]: data }));
+          } else if (targetMode === 'images' && usePreparedFile) {
+            if (targetText.trim()) {
+              const { data } = await multimodalCheck<DetectionResult>({
+                text: targetText.trim(),
+                file: usePreparedFile,
+              });
+              setResultsByMode((prev) => ({ ...prev, [targetMode]: data }));
+            } else {
+              const { data } = await imageCheckFile<DetectionResult>(usePreparedFile);
+              setResultsByMode((prev) => ({ ...prev, [targetMode]: data }));
+            }
+          } else if (targetMode === 'chat') {
+            const { data } = await chatMultipart<DetectionResult>(targetText, usePreparedFile);
+            setResultsByMode((prev) => ({ ...prev, [targetMode]: data }));
+          } else {
+            const { data } = await textCheck<DetectionResult>(targetText, targetMode);
+            setResultsByMode((prev) => ({ ...prev, [targetMode]: data }));
+          }
+          void refreshSubmissions();
+        } else {
+          const { data } = await postMultipartResilient<DetectionResult>(
+            '/multimodal/analyze',
+            () => {
+              const form = new FormData();
+              form.append('provider', providerId);
+              form.append('model', model);
+              form.append('mode', targetMode);
+              form.append('query', targetText);
+              if (legitimateDomain.trim()) form.append('legitimateDomain', legitimateDomain.trim());
+              if (legitimateUrl.trim()) form.append('legitimateUrl', legitimateUrl.trim());
+              if (usePreparedFile) form.append('file', usePreparedFile);
+              return form;
+            },
+            'api'
+          );
+          setVerification({
+            key: `${providerId}:${model}`,
+            message: 'Engine verified during this session.',
+            success: true,
+          });
+          setResultsByMode((prev) => ({ ...prev, [targetMode]: data }));
+          void refreshSubmissions();
+        }
+      } catch (err: unknown) {
+        const rateLimit = parseRateLimitError(err);
+        if (rateLimit) {
+          setCooldownSeconds(rateLimit.cooldownSeconds);
+          setError(`${rateLimit.detail} Retry in ${rateLimit.cooldownSeconds}s.`);
+        } else {
+          setError(extractApiError(err));
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [legitimateDomain, legitimateUrl, model, providerId, refreshSubmissions]
+  );
+
+  // Support prefill + auto-run handoff from Dataset Explorer ("Test in Scanner")
+  useEffect(() => {
+    const navState = location.state as {
+      prefillMode?: Mode;
+      prefillQuery?: string;
+      autoRun?: boolean;
+    } | null;
+    if (!navState?.prefillQuery) return;
+    const key = `${navState.prefillMode || 'text'}:${navState.prefillQuery}`;
+    if (handledPrefillRef.current === key) return;
+    handledPrefillRef.current = key;
+
+    const targetMode: Mode = MODES.some((m) => m.id === navState.prefillMode)
+      ? (navState.prefillMode as Mode)
+      : 'text';
+    setMode(targetMode);
+    setInputs((prev) => ({ ...prev, [targetMode]: navState.prefillQuery || '' }));
+    setFilesByMode((prev) => ({ ...prev, [targetMode]: null }));
+
+    if (navState.autoRun && cooldownSeconds <= 0) {
+      void runAnalysisFor(targetMode, navState.prefillQuery, null);
+    }
+    navigate(location.pathname, { replace: true, state: null });
+  }, [location.pathname, location.state, navigate, cooldownSeconds, runAnalysisFor]);
+
+  const analyze = async () => {
+    if (!canAnalyze) return;
+    await runAnalysisFor(mode, text, file);
+  };
+
+  const clear = () => {
+    setInputs((prev) => ({ ...prev, [mode]: '' }));
+    if (mode === 'urls') {
+      setLegitimateDomain('');
+      setLegitimateUrl('');
+    }
+    setFile(null);
+    setResult(null);
+    setError('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (chatFileInputRef.current) chatFileInputRef.current.value = '';
+  };
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Enter') return;
+    if ((e.ctrlKey || e.metaKey) && canAnalyze) {
+      e.preventDefault();
+      void analyze();
+      return;
+    }
+    const isSingleLineEnter = mode === 'urls' || mode === 'sms' || mode === 'text' || mode === 'chat';
+    if (isSingleLineEnter && !e.shiftKey) {
+      e.preventDefault();
+      if (canAnalyze) void analyze();
+    }
+  };
+
+  const openEngine = () => {
+    setEngineOpen(true);
+    void loadProviders();
+  };
+
+  const handleActivateEngine = (nextId: string, nextModel: string, verifiedMessage?: string) => {
+    setProviderId(nextId);
+    setModel(nextModel);
+    localStorage.setItem('detection_provider', nextId);
+    localStorage.setItem('detection_model', nextModel);
+    if (verifiedMessage) {
+      setVerification({
+        key: `${nextId}:${nextModel}`,
+        message: verifiedMessage,
+        success: true,
+      });
+    } else if (nextId === 'local') {
+      setVerification(null);
+    }
+    setResult(null);
+    setError('');
+  };
+
+  return (
+    <Box sx={{ maxWidth: 1120, mx: 'auto', display: 'grid', gap: 3 }}>
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 2,
+          flexWrap: 'wrap',
+        }}
+      >
+        <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>
+          <ShieldOutlinedIcon sx={{ color: 'primary.main', fontSize: 36 }} />
+          <Box>
+            <Typography variant="h4" sx={{ fontWeight: 750 }}>
+              Multimodal Threat Detection
+            </Typography>
+            <Typography color="text.secondary">
+              Inspect emails, URLs, SMS, scripts, and screenshots using OCR extraction and multimodal fusion.
+            </Typography>
+          </Box>
+        </Box>
+        <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Button
+            variant="outlined"
+            startIcon={<CodeRoundedIcon />}
+            onClick={() => navigate('/docs')}
+            sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+          >
+            API Docs
+          </Button>
+        </Box>
       </Box>
-      <Tabs value={mode} onChange={(_, value: Mode) => { setMode(value); setResult(null); setError(''); }} variant="scrollable" scrollButtons="auto" aria-label="Detection type" sx={{ mt: 2, mb: 2 }}>{modes.map(item => <Tab key={item.id} value={item.id} label={item.label} />)}</Tabs>
-      {provider.external && <Alert severity="info" sx={{ mb: 2 }}>Analyzing sends the entered content{withImage ? ' and selected image' : ''} to {provider.label}. Avoid submitting confidential data unless you intend to share it with that provider.</Alert>}
-      {providerId === 'local' && <Alert severity="info" sx={{ mb: 2 }}>Local heuristic checks are not AI and cannot analyze images. A result of inconclusive does not mean safe.</Alert>}
-      {withImage && !canUseImage && <Alert severity="warning" sx={{ mb: 2 }}>Select a configured provider and listed vision-capable model to analyze this image.</Alert>}
-      {mode === 'emails' && <Box sx={{ display: 'grid', gap: 2 }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 2, flexWrap: 'wrap' }}>
-          <Box>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><EmailOutlinedIcon color="primary" /><Typography variant="h6" fontWeight={700}>Email Analysis</Typography></Box>
-            <Typography variant="body2" color="text.secondary">Analyze email content for phishing attempts and social engineering indicators</Typography>
+
+      {cooldownSeconds > 0 && (
+        <Alert severity="warning">
+          Provider rate limit cooldown active. Analysis will resume in {cooldownSeconds}s.
+        </Alert>
+      )}
+
+      {providerError && <Alert severity="warning">{providerError}</Alert>}
+
+      <Box className="glass-card" sx={{ p: { xs: 2, md: 3 }, borderRadius: 4 }}>
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 1.5,
+            p: 1.5,
+            border: '1px solid var(--g-accent-border)',
+            borderRadius: 2.5,
+            background: 'var(--g-accent-soft)',
+          }}
+        >
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <AutoAwesomeOutlinedIcon color="primary" fontSize="small" />
+            <Typography variant="body2" fontWeight={700}>
+              {provider.label}
+            </Typography>
+            <Typography variant="body2" color="text.secondary" aria-hidden="true">
+              ·
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              {model}
+            </Typography>
+            <Typography variant="body2" color="text.secondary" aria-hidden="true">
+              ·
+            </Typography>
+            <Typography
+              variant="body2"
+              color={provider.configured ? 'success.main' : 'text.secondary'}
+              fontWeight={600}
+            >
+              {providerId === 'local'
+                ? 'OCR + Fusion Ready'
+                : provider.configured
+                  ? provider.keySource === 'byo'
+                    ? `BYO Key (${provider.apiKeyHint || 'Saved'})`
+                    : verification?.key === `${providerId}:${model}`
+                      ? verification.success
+                        ? 'Verified'
+                        : 'Check failed'
+                      : 'Server Configured'
+                  : 'Not configured'}
+            </Typography>
           </Box>
-          <Button variant="outlined" size="small" onClick={loadSample}>Load Phishing Sample</Button>
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={<TuneOutlinedIcon />}
+            onClick={openEngine}
+            sx={{ whiteSpace: 'nowrap' }}
+          >
+            Switch Engine
+          </Button>
         </Box>
-        <TextField multiline minRows={6} fullWidth label="Email Content" placeholder={activeMode.placeholder} value={text} onChange={e => setInputs(prev => ({ ...prev, emails: e.target.value }))} />
-      </Box>}
-      {mode === 'urls' && <Box sx={{ display: 'grid', gap: 2 }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 2, flexWrap: 'wrap' }}>
-          <Box>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><LinkRoundedIcon color="primary" /><Typography variant="h6" fontWeight={700}>URL Analysis</Typography></Box>
-            <Typography variant="body2" color="text.secondary">Analyze URLs for phishing attempts, domain spoofing, and suspicious patterns</Typography>
+
+        <Tabs
+          value={mode}
+          onChange={(_, value: Mode) => {
+            setMode(value);
+            setError('');
+          }}
+          variant="scrollable"
+          scrollButtons="auto"
+          aria-label="Detection mode"
+          sx={{ mt: 2, mb: 2.5, borderBottom: '1px solid var(--g-divider)' }}
+        >
+          {MODES.map((item) => {
+            const tabIcon =
+              item.id === 'emails' ? (
+                <EmailOutlinedIcon fontSize="small" />
+              ) : item.id === 'urls' ? (
+                <LinkRoundedIcon fontSize="small" />
+              ) : item.id === 'text' ? (
+                <DescriptionOutlinedIcon fontSize="small" />
+              ) : item.id === 'sms' ? (
+                <SmsOutlinedIcon fontSize="small" />
+              ) : item.id === 'script' ? (
+                <CodeRoundedIcon fontSize="small" />
+              ) : item.id === 'images' ? (
+                <ImageOutlinedIcon fontSize="small" />
+              ) : (
+                <ChatOutlinedIcon fontSize="small" />
+              );
+            return (
+              <Tab
+                key={item.id}
+                value={item.id}
+                icon={tabIcon}
+                iconPosition="start"
+                label={item.label}
+                sx={{ whiteSpace: 'nowrap', minHeight: 44 }}
+              />
+            );
+          })}
+        </Tabs>
+
+        {provider.external && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            Analyzing sends the entered content{withImage ? ' and selected image' : ''} to{' '}
+            {provider.label} on the server alongside local OCR and URL fusion.
+          </Alert>
+        )}
+        {withImage && !canUseImage && (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            The selected model does not support images. Choose Local Multimodal Fusion or a vision-capable AI model.
+          </Alert>
+        )}
+
+        <Box sx={{ display: 'grid', gap: 2 }}>
+          <Box
+            sx={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'flex-start',
+              gap: 2,
+              flexWrap: 'wrap',
+            }}
+          >
+            <Box>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                {mode === 'emails' && <EmailOutlinedIcon color="primary" />}
+                {mode === 'urls' && <LinkRoundedIcon color="primary" />}
+                {mode === 'text' && <DescriptionOutlinedIcon color="primary" />}
+                {mode === 'sms' && <SmsOutlinedIcon color="primary" />}
+                {mode === 'script' && <CodeRoundedIcon color="primary" />}
+                {mode === 'images' && <ImageOutlinedIcon color="primary" />}
+                {mode === 'chat' && <ChatOutlinedIcon color="primary" />}
+                <Typography variant="h6" fontWeight={700}>
+                  {activeMode.title}
+                </Typography>
+              </Box>
+              <Typography variant="body2" color="text.secondary">
+                {activeMode.subtitle}
+              </Typography>
+            </Box>
           </Box>
-          <Button variant="outlined" size="small" onClick={loadSample}>Load Phishing URL</Button>
+
+          {mode === 'chat' && file && preview && (
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5 }}>
+              <Box sx={{ position: 'relative', display: 'inline-block' }}>
+                <Box
+                  component="img"
+                  src={preview}
+                  alt={file.name}
+                  sx={{
+                    width: 76,
+                    height: 76,
+                    objectFit: 'cover',
+                    borderRadius: 2.5,
+                    border: '1px solid var(--g-card-border)',
+                  }}
+                />
+                <IconButton
+                  size="small"
+                  aria-label="Remove attached screenshot"
+                  onClick={() => setFile(null)}
+                  sx={{
+                    position: 'absolute',
+                    top: -8,
+                    right: -8,
+                    width: 22,
+                    height: 22,
+                    bgcolor: 'background.paper',
+                    border: '1px solid var(--g-card-border)',
+                    '&:hover': { bgcolor: 'error.main', color: '#fff' },
+                  }}
+                >
+                  <CloseIcon sx={{ fontSize: 13 }} />
+                </IconButton>
+              </Box>
+            </Box>
+          )}
+
+          {mode !== 'images' ? (
+            <Box sx={{ display: 'grid', gap: 1.5 }}>
+              <Box
+                sx={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 1.5,
+                  px: { xs: 1.5, sm: 2 },
+                  py: { xs: 1.25, sm: 1.5 },
+                  borderRadius: 3.5,
+                  border: '1px solid var(--g-input-border)',
+                  background: 'var(--g-input-bg)',
+                  transition: 'border-color 150ms ease, box-shadow 150ms ease',
+                  '&:focus-within': {
+                    borderColor: 'var(--g-accent)',
+                    boxShadow: '0 0 0 2px var(--g-input-focus)',
+                  },
+                }}
+              >
+                <Box
+                  aria-hidden="true"
+                  sx={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: '50%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                    mt: 0.25,
+                    background: 'var(--g-card-subtle)',
+                    border: '1px solid var(--g-card-border)',
+                    color: 'primary.main',
+                  }}
+                >
+                  {mode === 'emails' && <EmailOutlinedIcon fontSize="small" />}
+                  {mode === 'urls' && <LinkRoundedIcon fontSize="small" />}
+                  {mode === 'text' && <DescriptionOutlinedIcon fontSize="small" />}
+                  {mode === 'sms' && <SmsOutlinedIcon fontSize="small" />}
+                  {mode === 'script' && <CodeRoundedIcon fontSize="small" />}
+                  {mode === 'chat' && <ChatOutlinedIcon fontSize="small" />}
+                </Box>
+
+                <TextField
+                  variant="standard"
+                  multiline={mode !== 'urls'}
+                  minRows={mode === 'urls' ? 1 : mode === 'emails' || mode === 'script' ? 3 : 2}
+                  maxRows={9}
+                  fullWidth
+                  placeholder={activeMode.placeholder}
+                  value={text}
+                  onChange={(e) => {
+                    setInputs((prev) => ({ ...prev, [mode]: e.target.value }));
+                  }}
+                  onKeyDown={handleInputKeyDown}
+                  inputProps={{
+                    'aria-label': `${activeMode.label} input`,
+                  }}
+                  InputProps={{
+                    disableUnderline: true,
+                    sx: {
+                      fontSize: '0.96rem',
+                      lineHeight: 1.6,
+                      py: 0.5,
+                    },
+                  }}
+                />
+
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0, alignSelf: 'flex-end', pb: 0.25 }}>
+                  {(text.trim() || file || result) && (
+                    <Tooltip title="Clear input & results">
+                      <span>
+                        <IconButton
+                          size="small"
+                          onClick={clear}
+                          disabled={loading}
+                          aria-label="Clear"
+                          sx={{
+                            width: 34,
+                            height: 34,
+                            border: '1px solid var(--g-card-border)',
+                            background: 'var(--g-card-subtle)',
+                          }}
+                        >
+                          <CloseIcon fontSize="small" />
+                        </IconButton>
+                      </span>
+                    </Tooltip>
+                  )}
+
+                  {mode === 'chat' && (
+                    <Tooltip title="Attach screenshot (max 24 MB)">
+                      <span>
+                        <input
+                          ref={chatFileInputRef}
+                          type="file"
+                          hidden
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          onChange={(e) => {
+                            chooseFile(e.target.files?.[0]);
+                            e.target.value = '';
+                          }}
+                        />
+                        <IconButton
+                          size="small"
+                          onClick={() => chatFileInputRef.current?.click()}
+                          aria-label="Attach screenshot"
+                          sx={{
+                            width: 34,
+                            height: 34,
+                            border: '1px solid var(--g-card-border)',
+                            background: 'var(--g-card-subtle)',
+                          }}
+                        >
+                          <AttachFileRoundedIcon fontSize="small" />
+                        </IconButton>
+                      </span>
+                    </Tooltip>
+                  )}
+
+                  {cooldownSeconds > 0 ? (
+                    <Button
+                      variant="outlined"
+                      color="warning"
+                      size="small"
+                      disabled
+                      startIcon={<AccessTimeRoundedIcon />}
+                      sx={{
+                        height: 36,
+                        minWidth: 74,
+                        whiteSpace: 'nowrap',
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      {cooldownSeconds}s
+                    </Button>
+                  ) : (
+                    <Tooltip title={canAnalyze ? 'Analyze (Enter)' : 'Enter content to analyze'}>
+                      <span>
+                        <Button
+                          variant="contained"
+                          onClick={analyze}
+                          disabled={!canAnalyze}
+                          aria-label="Analyze"
+                          sx={{
+                            minWidth: 40,
+                            width: 40,
+                            height: 36,
+                            p: 0,
+                            borderRadius: 2,
+                          }}
+                        >
+                          {loading ? (
+                            <CircularProgress size={16} color="inherit" />
+                          ) : (
+                            <SendMatrixIcon size={18} />
+                          )}
+                        </Button>
+                      </span>
+                    </Tooltip>
+                  )}
+                </Box>
+              </Box>
+
+              <Box
+                sx={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 1,
+                }}
+              >
+                <Typography variant="caption" color="text.secondary">
+                  {mode === 'emails' || mode === 'script'
+                    ? 'Press Ctrl+Enter (or Cmd+Enter) to analyze'
+                    : 'Press Enter to analyze · Shift+Enter for newline'}
+                </Typography>
+                {mode === 'urls' && (
+                  <Button
+                    size="small"
+                    variant="text"
+                    onClick={() => setShowDomainCompare((prev) => !prev)}
+                    sx={{ whiteSpace: 'nowrap', fontSize: '0.78rem' }}
+                  >
+                    {showDomainCompare || legitimateDomain || legitimateUrl
+                      ? 'Hide Domain Comparison'
+                      : 'Compare Against Trusted Domain'}
+                  </Button>
+                )}
+              </Box>
+
+              {mode === 'urls' && (showDomainCompare || Boolean(legitimateDomain || legitimateUrl)) && (
+                <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2, pt: 0.5 }}>
+                  <TextField
+                    size="small"
+                    fullWidth
+                    label="Legitimate Domain (Optional)"
+                    placeholder="example.com"
+                    helperText="Compare target host against a trusted domain"
+                    value={legitimateDomain}
+                    onChange={(e) => setLegitimateDomain(e.target.value)}
+                  />
+                  <TextField
+                    size="small"
+                    fullWidth
+                    label="Reference URL (Optional)"
+                    placeholder="https://legitimate-example.com"
+                    helperText="Trusted URL for host comparison"
+                    value={legitimateUrl}
+                    onChange={(e) => setLegitimateUrl(e.target.value)}
+                  />
+                </Box>
+              )}
+            </Box>
+          ) : (
+            <Box sx={{ display: 'grid', gap: 1.75 }}>
+              <Box
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  chooseFile(e.dataTransfer.files[0]);
+                }}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  hidden
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  onChange={(e) => {
+                    chooseFile(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                <Box
+                  onClick={() => fileInputRef.current?.click()}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  sx={{
+                    minHeight: 176,
+                    p: 3,
+                    border: '2px dashed var(--g-card-border)',
+                    borderRadius: 3.5,
+                    background: 'var(--g-input-bg)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    textAlign: 'center',
+                    gap: 1,
+                    cursor: 'pointer',
+                    transition: 'border-color 150ms ease, background 150ms ease',
+                    '&:hover': {
+                      borderColor: 'var(--g-accent)',
+                      background: 'var(--g-card-subtle)',
+                    },
+                  }}
+                >
+                  {file && preview ? (
+                    <Box
+                      component="img"
+                      src={preview}
+                      alt={file.name}
+                      sx={{
+                        maxHeight: 148,
+                        maxWidth: '100%',
+                        objectFit: 'contain',
+                        borderRadius: 2,
+                      }}
+                    />
+                  ) : (
+                    <>
+                      <Box
+                        sx={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: '50%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          border: '1px solid var(--g-card-border)',
+                          background: 'var(--g-card-subtle)',
+                          color: 'primary.main',
+                          mb: 0.5,
+                        }}
+                      >
+                        <AttachFileRoundedIcon />
+                      </Box>
+                      <Typography fontWeight={700}>Drop your screenshot here</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        PNG, JPG, WEBP, or GIF · max 24 MB · auto-optimized &amp; scanned with Tesseract OCR
+                      </Typography>
+                      <Button variant="outlined" size="small" sx={{ mt: 1, whiteSpace: 'nowrap' }}>
+                        Select image
+                      </Button>
+                    </>
+                  )}
+                </Box>
+              </Box>
+
+              {file && (
+                <Box
+                  sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 1.5,
+                    p: 1.5,
+                    borderRadius: 3,
+                    border: '1px solid var(--g-card-border)',
+                    background: 'var(--g-card-subtle)',
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
+                    {preview && (
+                      <Box
+                        component="img"
+                        src={preview}
+                        alt={file.name}
+                        sx={{
+                          width: 48,
+                          height: 48,
+                          objectFit: 'cover',
+                          borderRadius: 1.5,
+                          border: '1px solid var(--g-card-border)',
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography variant="body2" fontWeight={600} noWrap sx={{ maxWidth: 260 }}>
+                        {file.name}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {(file.size / (1024 * 1024)).toFixed(2)} MB
+                      </Typography>
+                    </Box>
+                  </Box>
+
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+                    <Tooltip title="Remove image">
+                      <IconButton size="small" onClick={() => setFile(null)} aria-label="Remove image">
+                        <CloseIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    {cooldownSeconds > 0 ? (
+                      <Button
+                        variant="outlined"
+                        color="warning"
+                        size="small"
+                        disabled
+                        startIcon={<AccessTimeRoundedIcon />}
+                        sx={{ height: 36, fontVariantNumeric: 'tabular-nums' }}
+                      >
+                        {cooldownSeconds}s
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="contained"
+                        onClick={analyze}
+                        disabled={!canAnalyze}
+                        startIcon={
+                          loading ? <CircularProgress size={16} color="inherit" /> : <SendMatrixIcon size={17} />
+                        }
+                        sx={{ height: 36, whiteSpace: 'nowrap' }}
+                      >
+                        {loading ? 'Analyzing...' : 'Analyze'}
+                      </Button>
+                    )}
+                  </Box>
+                </Box>
+              )}
+
+              <TextField
+                size="small"
+                fullWidth
+                label="Optional Context"
+                placeholder={activeMode.placeholder}
+                value={text}
+                onChange={(e) => setInputs((prev) => ({ ...prev, images: e.target.value }))}
+                onKeyDown={handleInputKeyDown}
+              />
+            </Box>
+          )}
         </Box>
-        <TextField fullWidth label="URL to Analyze" placeholder={activeMode.placeholder} value={text} onChange={e => setInputs(prev => ({ ...prev, urls: e.target.value }))} />
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
-          <TextField fullWidth label="Legitimate Domain (Optional)" placeholder="example.com" helperText="If this URL should match a known legitimate domain" value={legitimateDomain} onChange={e => setLegitimateDomain(e.target.value)} />
-          <TextField fullWidth label="Legitimate URL (Optional)" placeholder="https://legitimate-example.com" helperText="Reference URL for comparison" value={legitimateUrl} onChange={e => setLegitimateUrl(e.target.value)} />
-        </Box>
-      </Box>}
-      {mode === 'text' && <Box sx={{ display: 'grid', gap: 2 }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 2, flexWrap: 'wrap' }}>
-          <Box>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><DescriptionOutlinedIcon color="primary" /><Typography variant="h6" fontWeight={700}>Text Analysis</Typography></Box>
-            <Typography variant="body2" color="text.secondary">Analyze text content for phishing indicators, social engineering tactics, and suspicious patterns</Typography>
-          </Box>
-          <Button variant="outlined" size="small" onClick={loadSample}>Load Smishing Sample</Button>
-        </Box>
-        <TextField multiline minRows={6} fullWidth label="Text Content" placeholder={activeMode.placeholder} value={text} onChange={e => setInputs(prev => ({ ...prev, text: e.target.value }))} />
-      </Box>}
-      {mode !== 'emails' && mode !== 'urls' && mode !== 'text' && <TextField multiline minRows={mode === 'script' ? 5 : 3} fullWidth label={activeMode.label + ' content'} placeholder={activeMode.placeholder} value={text} onChange={e => setInputs(prev => ({ ...prev, [mode]: e.target.value }))} />}
-      {(mode === 'images' || mode === 'chat') && <Box sx={{ mt: 2 }} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); chooseFile(e.dataTransfer.files[0]); }}>
-        <input ref={fileInput} type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif" onChange={e => { chooseFile(e.target.files?.[0]); e.target.value = ''; }} />
-        <Box sx={{ p: 2, border: '1px dashed var(--g-card-border)', borderRadius: 2, display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
-          <ImageOutlinedIcon color="primary" /><Box sx={{ flex: 1 }}><Typography>{file ? file.name : 'Drop an image here or choose a file'}</Typography><Typography variant="caption" color="text.secondary">PNG, JPEG, WebP or GIF · maximum 5 MiB</Typography></Box>
-          <Button variant="outlined" onClick={() => fileInput.current?.click()}>{file ? 'Change image' : 'Choose image'}</Button>{file && <Button onClick={() => setFile(null)}>Remove</Button>}
-          {preview && <Box component="img" src={preview} alt="Selected image preview" sx={{ width: 110, height: 80, objectFit: 'contain', borderRadius: 1 }} />}
-        </Box>
-      </Box>}
-      <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mt: 2 }}><Button onClick={clear} disabled={loading}>Clear</Button><Button variant="contained" onClick={analyze} disabled={!canAnalyze} startIcon={loading ? <CircularProgress size={16} color="inherit" /> : <SendRoundedIcon />}>{loading ? 'Analyzing…' : mode === 'emails' ? 'Analyze Email' : mode === 'urls' ? 'Analyze URL' : mode === 'text' ? 'Analyze Text' : 'Analyze'}</Button></Box>
-    </Box>
-    {error && <Alert severity="error" action={<Button color="inherit" onClick={analyze} disabled={!canAnalyze}>Retry</Button>}>{error}</Alert>}
-    <Box className="glass-card" sx={{ p: 3, borderRadius: 3 }} aria-live="polite"><Typography variant="h6" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><AutoAwesomeOutlinedIcon color="primary" /> Detection Results</Typography>
-      {!result && !loading && <Typography color="text.secondary" sx={{ mt: 2 }}>Enter content or choose an image, select an available engine, and choose Analyze. Results and their limitations will appear here.</Typography>}
-      {loading && <Typography color="text.secondary" sx={{ mt: 2 }}>Analysis in progress…</Typography>}
-      {result && <Box sx={{ display: 'grid', gap: 2, mt: 2 }}><Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}><Chip label={result.verdict} color={/danger|malicious|phish/i.test(result.verdict) ? 'error' : /suspicious/i.test(result.verdict) ? 'warning' : 'default'} /><Typography variant="body2" color="text.secondary">{result.provider} · {result.model} · {result.mode}</Typography></Box><Typography>{result.summary}</Typography>
-        {[['Threat indicators', result.signals], ['Recommendations', result.recommendations], ['Limitations', result.limitations]].map(([heading, items]) => Array.isArray(items) && items.length > 0 && <Box key={String(heading)}><Typography fontWeight={700}>{heading}</Typography><Box component="ul" sx={{ mt: 1, mb: 0, pl: 3 }}>{items.map((item, index) => <li key={index}><Typography color="text.secondary">{item}</Typography></li>)}</Box></Box>)}
-        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}><Button onClick={() => { void navigator.clipboard.writeText(JSON.stringify(result, null, 2)).catch(() => setError('Unable to copy results to the clipboard.')); }}>Copy results</Button><Button onClick={() => setResult(null)}>Clear results</Button></Box></Box>}
-    </Box>
-    <Dialog open={engineOpen} onClose={() => setEngineOpen(false)} fullWidth maxWidth="sm" aria-labelledby="engine-title" PaperProps={{sx:{borderRadius: 4}}}>
-      <DialogTitle id="engine-title" sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', pt: 3 }}><Box sx={{display:'flex', alignItems:'center', gap:2}}><Box sx={{p:1, border:'1px solid', borderColor:'primary.main', borderRadius:2, color:'primary.main', display:'flex'}}><AutoAwesomeOutlinedIcon /></Box><Box><Typography variant="h6" fontWeight={700}>AI Engine &amp; Model</Typography><Typography variant="body2" color="text.secondary">Select an AI provider and model for multimodal verification</Typography></Box></Box><IconButton aria-label="Close engine selection" onClick={() => setEngineOpen(false)}><CloseIcon /></IconButton></DialogTitle>
-      <DialogContent><Box sx={{display:'flex', alignItems:'center', flexWrap:'wrap', gap:1, p:1.5, mb:2.5, border:'1px solid', borderColor:'primary.main', borderRadius:2}}><Chip size="small" color={provider.configured ? 'success' : 'default'} label={provider.configured ? 'Selected' : 'Unavailable'} /><Typography variant="body2">Currently selected:</Typography><Typography fontWeight={700}>{provider.label}</Typography><Chip size="small" variant="outlined" label={model} /></Box>
-      <Box sx={{display:'flex', justifyContent:'space-between'}}><Typography variant="overline" color="text.secondary">Provider</Typography><Typography variant="caption" color="text.secondary">Select AI provider</Typography></Box><Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5, mt: 1, mb: 2 }}>
-        {[...providers].sort((a,b) => ['groq','gemini','huggingface','openrouter','openai','ollama','local'].indexOf(a.id) - ['groq','gemini','huggingface','openrouter','openai','ollama','local'].indexOf(b.id)).map(p => <Button key={p.id} variant="outlined" onClick={() => { setDraftId(p.id); setDraftModel(p.defaultModel); setCustomModel(false); }} sx={{ p: 2, textAlign: 'left', justifyContent: 'stretch', borderRadius:3, borderColor: p.id === draftId ? 'primary.main' : 'divider', color: 'text.primary', textTransform: 'none' }}><Box sx={{width:'100%'}}><Box sx={{display:'flex', alignItems:'center', gap:1, color:'primary.main'}}>{providerInfo[p.id]?.icon}<Typography fontWeight={700} color="text.primary">{p.label}</Typography>{p.id === draftId && <CheckRoundedIcon sx={{ml:'auto'}} />}</Box><Box sx={{display:'flex', alignItems:'center', justifyContent:'space-between', gap:1, mt:1}}><Chip size="small" variant="outlined" label={providerInfo[p.id]?.badge || 'Provider'} /><Typography variant="caption" color={p.configured ? 'success.main' : 'text.secondary'}>{p.id === 'local' ? 'Available' : p.configured ? 'Configured' : 'Not configured'}</Typography></Box></Box></Button>)}
       </Box>
-      {!draft.configured && draft.reason && <Alert severity="info" sx={{ mb: 2 }}>{draft.reason}</Alert>}
-      <Box sx={{p:2, mb:2, border:'1px solid', borderColor:'divider', borderRadius:3}}><Typography variant="overline" color="text.secondary">Neural model pipeline (xynaxdev/ph5)</Typography>{['text', 'url', 'image'].map(kind => <Typography key={kind} variant="body2" color="text.secondary">{kind}: {providers.find(p => p.id === 'huggingface')?.modelStatus?.[kind] ? 'Files installed; checked on use' : 'Not installed'}</Typography>)}<Typography variant="caption" color="text.secondary">OCR is not configured. Local PH5 results do not include AI reasoning.</Typography></Box>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><Typography variant="overline" color="text.secondary">Model</Typography>{draft.id !== 'local' && <Button size="small" onClick={() => setCustomModel(!customModel)}>{customModel ? 'Preset models' : 'Custom ID'}</Button>}</Box>
-      {customModel ? <TextField fullWidth label="Custom model ID" value={draftModel} onChange={e => setDraftModel(e.target.value)} /> : <TextField select fullWidth label="Model" value={draftModel} onChange={e => setDraftModel(e.target.value)}>{draft.models.map(item => <MenuItem key={item} value={item}>{item}</MenuItem>)}</TextField>}
-      {draft.id !== 'local' && <Box sx={{ mt: 2 }}><Button variant="outlined" disabled={!draft.configured || !draftModel.trim() || verifying} onClick={verifyEngine}>{verifying ? 'Verifying…' : 'Verify connection'}</Button><Typography variant="caption" display="block" color="text.secondary">{draft.external ? 'Sends a harmless test sentence to the selected provider.' : 'Runs a harmless test sentence on the local text model.'}</Typography>{verification?.key === `${draftId}:${draftModel.trim()}` && <Alert sx={{ mt: 1 }} severity={verification.success ? 'success' : 'error'}>{verification.message}</Alert>}</Box>}
-      {draft.external && <Typography variant="caption" color="text.secondary">Content and selected images are sent to {draft.label} when you analyze.</Typography>}
-      </DialogContent><DialogActions sx={{ p: 2 }}><Button onClick={() => {setDraftId('local'); setDraftModel(LOCAL.defaultModel); setCustomModel(false);}}>Use local default</Button><Box sx={{ flex: 1 }} /><Button onClick={() => setEngineOpen(false)}>Cancel</Button><Button variant="contained" disabled={!draft.configured || !draftModel.trim()} onClick={() => {setProviderId(draftId); setModel(draftModel.trim()); localStorage.setItem('detection_provider', draftId); localStorage.setItem('detection_model', draftModel.trim()); setResult(null); setError(''); setEngineOpen(false);}}>Activate engine</Button></DialogActions>
-    </Dialog>
-  </Box>;
+
+      {error && (
+        <Alert
+          severity="error"
+          action={
+            <Button color="inherit" onClick={analyze} disabled={!canAnalyze}>
+              Retry
+            </Button>
+          }
+        >
+          {error}
+        </Alert>
+      )}
+
+      <Box className="glass-card" sx={{ p: { xs: 2, md: 3 }, borderRadius: 4 }} aria-live="polite">
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap' }}>
+          <Typography variant="h6" sx={{ display: 'flex', alignItems: 'center', gap: 1, fontWeight: 700 }}>
+            <AutoAwesomeOutlinedIcon color="primary" /> Detection Results
+          </Typography>
+          {result && (
+            <Button size="small" onClick={() => setResult(null)} sx={{ whiteSpace: 'nowrap' }}>
+              Clear Results
+            </Button>
+          )}
+        </Box>
+
+        {!result && !loading && (
+          <Typography color="text.secondary" sx={{ mt: 2 }}>
+            Submit content or upload a screenshot above to view fused modality scores, extracted OCR text, and threat indicators.
+          </Typography>
+        )}
+
+        {loading && (
+          <Box sx={{ mt: 2, display: 'grid', gap: 1.5 }}>
+            <Typography color="text.secondary">
+              Running multimodal analysis{withImage ? ' and Tesseract OCR extraction' : ''}...
+            </Typography>
+            <LinearProgress />
+          </Box>
+        )}
+
+        {result && (() => {
+          const scoreVal =
+            typeof result.phishing_score === 'number'
+              ? result.phishing_score
+              : typeof result.probs?.phishing === 'number'
+                ? result.probs.phishing
+                : result.fusion?.fused_prob ?? 0;
+          const isPhishing =
+            result.label === 'phishing' ||
+            result.label === 'malware' ||
+            result.label === 1 ||
+            result.verdict === 'DANGEROUS' ||
+            scoreVal >= 0.72;
+          const isSuspicious = !isPhishing && (result.verdict === 'SUSPICIOUS' || scoreVal >= 0.45);
+          const isSafe = !isPhishing && !isSuspicious && (result.verdict === 'SAFE' || result.label === 'benign');
+
+          const bannerTheme = isPhishing
+            ? {
+                label: result.label === 'malware' ? 'Malware Detected' : 'Phishing Detected',
+                pillBg: '#ef4444',
+                pillText: '#ffffff',
+                border: 'rgba(239, 68, 68, 0.35)',
+                bg: isDark ? 'rgba(239, 68, 68, 0.1)' : 'rgba(239, 68, 68, 0.06)',
+                iconBg: isDark ? 'rgba(239, 68, 68, 0.2)' : 'rgba(239, 68, 68, 0.14)',
+                iconColor: '#ef4444',
+                icon: <WarningAmberRoundedIcon sx={{ fontSize: 18 }} />,
+              }
+            : isSuspicious
+              ? {
+                  label: 'Suspicious Indicators',
+                  pillBg: '#f59e0b',
+                  pillText: '#ffffff',
+                  border: 'rgba(245, 158, 11, 0.38)',
+                  bg: isDark ? 'rgba(245, 158, 11, 0.1)' : 'rgba(245, 158, 11, 0.07)',
+                  iconBg: isDark ? 'rgba(245, 158, 11, 0.2)' : 'rgba(245, 158, 11, 0.15)',
+                  iconColor: '#f59e0b',
+                  icon: <WarningAmberRoundedIcon sx={{ fontSize: 18 }} />,
+                }
+              : isSafe
+                ? {
+                    label: 'Safe / Benign',
+                    pillBg: '#10b981',
+                    pillText: '#ffffff',
+                    border: 'rgba(16, 185, 129, 0.35)',
+                    bg: isDark ? 'rgba(16, 185, 129, 0.1)' : 'rgba(16, 185, 129, 0.06)',
+                    iconBg: isDark ? 'rgba(16, 185, 129, 0.2)' : 'rgba(16, 185, 129, 0.14)',
+                    iconColor: '#10b981',
+                    icon: <CheckCircleOutlineRoundedIcon sx={{ fontSize: 18 }} />,
+                  }
+                : {
+                    label: 'Inconclusive',
+                    pillBg: '#64748b',
+                    pillText: '#ffffff',
+                    border: 'var(--g-card-border)',
+                    bg: 'var(--g-card-subtle)',
+                    iconBg: 'var(--g-track)',
+                    iconColor: 'var(--g-text-muted)',
+                    icon: <HelpOutlineRoundedIcon sx={{ fontSize: 18 }} />,
+                  };
+
+          const confidenceRows = buildConfidenceBars(result);
+          const aiText = cleanExplanationText(result.explanation || result.summary);
+          const sanitizedResult = { ...result };
+          delete sanitizedResult.dataset_match;
+          const rawJsonString = JSON.stringify(sanitizedResult, null, 2);
+
+          return (
+            <Box sx={{ display: 'grid', gap: 2.25, mt: 2.25 }}>
+              {/* 1. Top Verdict Banner */}
+              <Box
+                sx={{
+                  px: 2.25,
+                  py: 1.75,
+                  borderRadius: 3,
+                  border: `1px solid ${bannerTheme.border}`,
+                  background: bannerTheme.bg,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 1.5,
+                }}
+              >
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                  <Box
+                    sx={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: '50%',
+                      background: bannerTheme.iconBg,
+                      color: bannerTheme.iconColor,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {bannerTheme.icon}
+                  </Box>
+                  <Box
+                    sx={{
+                      px: 2,
+                      py: 0.65,
+                      borderRadius: 999,
+                      background: bannerTheme.pillBg,
+                      color: bannerTheme.pillText,
+                      fontWeight: 700,
+                      fontSize: '0.84rem',
+                      lineHeight: 1.2,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {bannerTheme.label}
+                  </Box>
+                </Box>
+
+                <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {result.provider} · {result.model}
+                  {typeof result.latency_ms === 'number' ? ` · ${result.latency_ms} ms` : ''}
+                </Typography>
+              </Box>
+
+              {/* 2. Confidence Analysis */}
+              <Box
+                sx={{
+                  p: { xs: 2, sm: 2.5 },
+                  borderRadius: 3,
+                  border: '1px solid var(--g-card-border)',
+                  background: 'var(--g-card)',
+                  display: 'grid',
+                  gap: 2,
+                }}
+              >
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                  <AutoAwesomeOutlinedIcon sx={{ color: '#ea580c', fontSize: 19 }} />
+                  <Typography variant="subtitle1" fontWeight={700}>
+                    Confidence Analysis
+                  </Typography>
+                </Box>
+
+                <Box sx={{ display: 'grid', gap: 1.75 }}>
+                  {confidenceRows.map((row) => (
+                    <Box key={row.label} sx={{ display: 'grid', gap: 0.75 }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                        <Typography variant="body2" fontWeight={600}>
+                          {row.label}
+                        </Typography>
+                        <Typography
+                          variant="body2"
+                          fontWeight={700}
+                          sx={{ fontVariantNumeric: 'tabular-nums' }}
+                        >
+                          {row.pct.toFixed(1)}%
+                        </Typography>
+                      </Box>
+                      <Box
+                        sx={{
+                          width: '100%',
+                          height: 8,
+                          borderRadius: 999,
+                          background: 'var(--g-track)',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <Box
+                          sx={{
+                            width: `${Math.max(1.2, Math.min(100, row.pct))}%`,
+                            height: '100%',
+                            borderRadius: 999,
+                            background: row.color,
+                            transition: 'width 260ms ease',
+                          }}
+                        />
+                      </Box>
+                    </Box>
+                  ))}
+                </Box>
+              </Box>
+
+              {/* 3. Threat Score & Model Contribution */}
+              <ThreatAnalyticsChart data={result} />
+
+              {/* 4. AI Analysis Callout */}
+              {aiText && (
+                <Box
+                  sx={{
+                    p: { xs: 2, sm: 2.5 },
+                    borderRadius: 3,
+                    border: isDark ? '1px solid rgba(59, 130, 246, 0.35)' : '1px solid rgba(37, 99, 235, 0.25)',
+                    background: isDark ? 'rgba(37, 99, 235, 0.1)' : 'rgba(239, 246, 255, 0.9)',
+                    display: 'grid',
+                    gap: 1.25,
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      <AutoAwesomeOutlinedIcon sx={{ color: isDark ? '#60a5fa' : '#2563eb', fontSize: 19 }} />
+                      <Typography
+                        variant="subtitle1"
+                        fontWeight={700}
+                        sx={{ color: isDark ? '#93c5fd' : '#1d4ed8' }}
+                      >
+                        AI Analysis
+                      </Typography>
+                    </Box>
+                    {result.explanation_source && (
+                      <Typography
+                        variant="caption"
+                        sx={{ color: isDark ? 'rgba(147, 197, 253, 0.8)' : 'rgba(29, 78, 216, 0.75)' }}
+                      >
+                        {result.provider} · {result.model}
+                      </Typography>
+                    )}
+                  </Box>
+                  <Typography
+                    variant="body2"
+                    sx={{
+                      color: isDark ? '#bfdbfe' : '#1e40af',
+                      whiteSpace: 'pre-line',
+                      lineHeight: 1.7,
+                      fontSize: '0.94rem',
+                    }}
+                  >
+                    {aiText}
+                  </Typography>
+                </Box>
+              )}
+
+              {/* 5. Extracted OCR & Analyzed URL */}
+              {result.ocr_text && (
+                <Box
+                  sx={{
+                    p: 2,
+                    borderRadius: 3,
+                    border: '1px solid var(--g-card-border)',
+                    background: 'var(--g-card-subtle)',
+                    display: 'grid',
+                    gap: 1,
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                    <Typography variant="caption" fontWeight={700} color="text.secondary">
+                      Extracted Text (OCR) · {result.ocr_text.length} chars
+                      {typeof result.ocr_duration_ms === 'number' ? ` · ${result.ocr_duration_ms} ms` : ''}
+                    </Typography>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={ocrCopied ? <CheckRoundedIcon /> : <ContentCopyRoundedIcon />}
+                      onClick={() => {
+                        void navigator.clipboard
+                          .writeText(result.ocr_text || '')
+                          .then(() => setOcrCopied(true))
+                          .catch(() => setError('Unable to copy OCR text.'));
+                      }}
+                    >
+                      {ocrCopied ? 'Copied' : 'Copy OCR'}
+                    </Button>
+                  </Box>
+                  <Typography
+                    className="font-mono"
+                    variant="body2"
+                    sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
+                  >
+                    {result.ocr_text}
+                  </Typography>
+                </Box>
+              )}
+
+              {result.extracted_url && (
+                <Box
+                  sx={{
+                    p: 2,
+                    borderRadius: 3,
+                    border: '1px solid var(--g-card-border)',
+                    background: 'var(--g-card-subtle)',
+                  }}
+                >
+                  <Typography variant="caption" fontWeight={700} color="text.secondary" display="block" sx={{ mb: 0.5 }}>
+                    Analyzed URL
+                  </Typography>
+                  <Typography className="font-mono" variant="body2" sx={{ wordBreak: 'break-all' }}>
+                    {result.extracted_url}
+                  </Typography>
+                </Box>
+              )}
+
+              {/* 6. View Raw Response Accordion */}
+              <Box sx={{ display: 'grid', gap: 1.25 }}>
+                <Box
+                  component="button"
+                  type="button"
+                  aria-expanded={rawJsonOpen}
+                  onClick={() => setRawJsonOpen((prev) => !prev)}
+                  sx={{
+                    width: '100%',
+                    px: 2.25,
+                    py: 1.5,
+                    borderRadius: 2.5,
+                    border: '1px solid var(--g-card-border)',
+                    background: 'var(--g-card)',
+                    color: 'var(--g-text)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                    transition: 'border-color 150ms ease, background 150ms ease',
+                    '&:hover': {
+                      background: 'var(--g-card-hover)',
+                      borderColor: 'var(--g-card-border-hover)',
+                    },
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+                    <DescriptionOutlinedIcon fontSize="small" sx={{ color: 'text.secondary' }} />
+                    <Typography variant="body2" fontWeight={700}>
+                      View Raw Response
+                    </Typography>
+                  </Box>
+                  <ExpandMoreRoundedIcon
+                    sx={{
+                      color: 'text.secondary',
+                      transform: rawJsonOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                      transition: 'transform 180ms ease',
+                    }}
+                  />
+                </Box>
+
+                {rawJsonOpen && (
+                  <Box
+                    sx={{
+                      position: 'relative',
+                      borderRadius: 2.5,
+                      border: '1px solid var(--g-card-border)',
+                      background: 'var(--g-card-subtle)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={copied ? <CheckRoundedIcon /> : <ContentCopyRoundedIcon />}
+                      onClick={() => {
+                        void navigator.clipboard
+                          .writeText(rawJsonString)
+                          .then(() => setCopied(true))
+                          .catch(() => setError('Unable to copy raw JSON.'));
+                      }}
+                      sx={{
+                        position: 'absolute',
+                        top: 12,
+                        right: 14,
+                        zIndex: 2,
+                        background: 'var(--g-card-fallback)',
+                      }}
+                    >
+                      {copied ? 'Copied' : 'Copy'}
+                    </Button>
+                    <Box
+                      component="pre"
+                      className="font-mono"
+                      sx={{
+                        m: 0,
+                        p: 2.25,
+                        pr: 12,
+                        maxHeight: 360,
+                        overflow: 'auto',
+                        fontSize: '0.82rem',
+                        lineHeight: 1.6,
+                        color: 'var(--g-text)',
+                      }}
+                    >
+                      {rawJsonString}
+                    </Box>
+                  </Box>
+                )}
+              </Box>
+            </Box>
+          );
+        })()}
+      </Box>
+
+      <DetectionFaqSection
+        onNavigateDocs={() => navigate('/docs')}
+      />
+
+      <EngineSettingsDialog
+        open={engineOpen}
+        onClose={() => setEngineOpen(false)}
+        providers={providers}
+        providerMeta={PROVIDER_META}
+        activeProvider={provider}
+        activeModel={model}
+        localProviderDefault={LOCAL_PROVIDER}
+        onActivate={handleActivateEngine}
+        onProvidersRefresh={loadProviders}
+      />
+    </Box>
+  );
 };

@@ -13,6 +13,7 @@
     "@emotion/react": "^11.11.4",
     "@emotion/styled": "^11.11.5",
     "@fontsource/inter": "^5.0.16",
+    "@google/genai": "^3.8.0",
     "@mui/icons-material": "^5.16.7",
     "@mui/material": "^5.16.7",
     "@types/jsonwebtoken": "^9.0.10",
@@ -21,14 +22,17 @@
     "cookie-parser": "^1.4.7",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "framer-motion": "^15.0.2",
     "jsonwebtoken": "^9.0.3",
+    "lucide-react": "^1.90.0",
     "multer": "^1.4.5-lts.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.24.0",
     "recharts": "^2.12.7",
     "socket.io": "^4.8.4",
-    "socket.io-client": "^4.8.4"
+    "socket.io-client": "^4.8.4",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",

@@ -135,7 +135,6 @@ export function LiquidChrome({
 
     const gl = canvas.getContext("webgl");
     if (!gl) {
-      console.error("WebGL not supported");
       return;
     }
 
@@ -200,6 +199,7 @@ export function LiquidChrome({
     const handleMouseMove = (e: MouseEvent) => {
       if (!interactiveRef.current) return;
       const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
       mouse[0] = (e.clientX - rect.left) / rect.width;
       mouse[1] = 1.0 - (e.clientY - rect.top) / rect.height;
     };
